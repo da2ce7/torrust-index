@@ -1801,7 +1801,7 @@ fn real_f32_count_history_sizing_prefix() {
     let operations = 131_072_u64;
     for operation in 1..=operations {
         graph.observe(42, 0.0_f32);
-        if operation % 16_384 == 0 {
+        if operation.is_multiple_of(16_384) {
             let report = crate::invariants::check_all_invariants(&graph);
             assert!(report.violations.is_empty(), "coherent fixed-leaf prefix: {report:?}");
         }
@@ -1865,7 +1865,7 @@ fn real_f32_count_exhaustion_history() {
         assert!(operations < 1 << 23, "the history must reach the count boundary");
         graph.observe(42, 0.0_f32);
         operations += 1;
-        if operations % 262_144 == 0 {
+        if operations.is_multiple_of(262_144) {
             let report = crate::invariants::check_all_invariants(&graph);
             assert!(report.violations.is_empty(), "coherent history: {report:?}");
         }
