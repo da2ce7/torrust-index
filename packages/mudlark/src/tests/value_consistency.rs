@@ -48,10 +48,17 @@
 //! | [`decay_validates_whole_buffer_once`] | Uniform and selective attenuation are evaluated once and refused before any write |
 //! | [`exact_evidence_has_no_layout_cost`] | Evidence and node layouts |
 //! | [`node_layout_rows_cover_scalar_representations`] | Node and cache sizes and alignments across coordinate and value representations |
+//! | [`g_node_layout_crosses_coordinate_and_value_carriers`] | Every built-in coordinate and value pairing pins its physical G-node layout |
+//! | [`evidence_and_graph_headers_keep_separate_layout_budgets`] | Exact erasure, IEEE radius words and graph-level metadata are distinguished |
+//! | [`physical_arena_capacity_includes_free_and_retired_slots`] | Physical arrays exceed live entries after reuse and retirement |
+//! | [`graph_arena_capacity_covers_live_nodes`] | G/V backing-array requests account for every live node |
 //! | [`profile_idle_harness`] | Isolated allocation-profile control without graph storage |
 //! | [`profile_exact_live_storage`] | Isolated exact graph growth without invariant formatting |
+//! | [`profile_exact_extraction`] | Isolated exact extraction and reconstruction scratch |
+//! | [`profile_exact_bound_reconstruction`] | Graph-backed exact reconstruction with private bound scratch |
 //! | [`profile_float_live_storage`] | Isolated rounded graph growth without invariant formatting |
 //! | [`profile_float_extraction`] | Isolated rounded extraction and reconstruction scratch |
+//! | [`profile_float_bound_reconstruction`] | Graph-backed rounded reconstruction with private evidence scratch |
 //! | [`plateau_value_and_evidence_keys_survive_refolds`] | Multi-key normalization restores a missing value and evidence key before refolding |
 //! | [`diagnostic_folds_do_not_advance_mutation_count`] | Check arithmetic is excluded from mutation history |
 //! | [`sparse_reference_unavailability_is_indeterminate`] | Explicit fold orders separate unavailable checking from a completed mismatch |
@@ -4346,6 +4353,200 @@ fn node_layout_rows_cover_scalar_representations() {
     );
 }
 
+#[test]
+fn g_node_layout_crosses_coordinate_and_value_carriers() {
+    macro_rules! row {
+        ($coordinate:ty) => {
+            [
+                layout::<$coordinate, u8>(),
+                layout::<$coordinate, u16>(),
+                layout::<$coordinate, u32>(),
+                layout::<$coordinate, u64>(),
+                layout::<$coordinate, u128>(),
+                layout::<$coordinate, f32>(),
+                layout::<$coordinate, f64>(),
+                layout::<$coordinate, crate::SignedF32>(),
+                layout::<$coordinate, crate::SignedF64>(),
+            ]
+        };
+    }
+    fn layout<C: crate::Coordinate, V: Accumulator>() -> (usize, usize) {
+        (
+            std::mem::size_of::<crate::gnode::GNode<C, V>>(),
+            std::mem::align_of::<crate::gnode::GNode<C, V>>(),
+        )
+    }
+    const SMALL: [(usize, usize); 9] = [
+        (24, 4),
+        (28, 4),
+        (32, 4),
+        (40, 8),
+        (64, 16),
+        (48, 8),
+        (48, 8),
+        (48, 8),
+        (48, 8),
+    ];
+    const MEDIUM: [(usize, usize); 9] = [
+        (28, 4),
+        (28, 4),
+        (32, 4),
+        (40, 8),
+        (64, 16),
+        (48, 8),
+        (48, 8),
+        (48, 8),
+        (48, 8),
+    ];
+    const LARGE: [(usize, usize); 9] = [
+        (32, 8),
+        (32, 8),
+        (40, 8),
+        (48, 8),
+        (64, 16),
+        (48, 8),
+        (56, 8),
+        (48, 8),
+        (56, 8),
+    ];
+    const WIDE: [(usize, usize); 9] = [
+        (48, 16),
+        (48, 16),
+        (48, 16),
+        (64, 16),
+        (80, 16),
+        (64, 16),
+        (64, 16),
+        (64, 16),
+        (64, 16),
+    ];
+    assert_eq!(row!(u8), SMALL);
+    assert_eq!(row!(u16), SMALL);
+    assert_eq!(row!(u32), MEDIUM);
+    assert_eq!(row!(u64), LARGE);
+    assert_eq!(row!(u128), WIDE);
+    assert_eq!(row!(f32), MEDIUM);
+    assert_eq!(row!(f64), LARGE);
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn evidence_and_graph_headers_keep_separate_layout_budgets() {
+    use crate::traits::consistency::{Erased, FloatEvidence, FloatPlateauRadii, Tracked};
+
+    assert_eq!((std::mem::size_of::<Erased>(), std::mem::align_of::<Erased>()), (0, 1));
+    assert_eq!(
+        (std::mem::size_of::<Tracked<u32>>(), std::mem::size_of::<Tracked<f32>>()),
+        (4, 16)
+    );
+    assert_eq!(
+        (std::mem::size_of::<Tracked<u64>>(), std::mem::size_of::<Tracked<f64>>()),
+        (8, 16)
+    );
+    assert_eq!(std::mem::size_of::<FloatEvidence>(), 48);
+    assert_eq!(std::mem::size_of::<FloatPlateauRadii<u64>>(), 24);
+
+    let exact = std::mem::size_of::<GvGraph<u64, u64, 8>>();
+    let rounded = std::mem::size_of::<GvGraph<u64, f64, 8>>();
+    assert_eq!(
+        exact,
+        if cfg!(feature = "dynamic-contour-tracking") {
+            488
+        } else {
+            368
+        }
+    );
+    assert_eq!(
+        rounded,
+        if cfg!(feature = "dynamic-contour-tracking") {
+            560
+        } else {
+            416
+        }
+    );
+    assert_eq!(
+        rounded - exact,
+        if cfg!(feature = "dynamic-contour-tracking") { 72 } else { 48 }
+    );
+    assert_eq!(std::mem::size_of::<GvGraph<u64, f32, 8>>(), rounded);
+    assert_eq!(std::mem::size_of::<GvGraph<u64, crate::SignedF32, 8>>(), rounded);
+    assert_eq!(std::mem::size_of::<GvGraph<u64, crate::SignedF64, 8>>(), rounded);
+}
+
+#[test]
+fn physical_arena_capacity_includes_free_and_retired_slots() {
+    let mut arena = crate::arena::Arena::<u64>::with_public_handles();
+    let (live, _) = arena.alloc(1);
+    let (free, _) = arena.alloc(2);
+    let (retired, _) = arena.alloc(3);
+    arena.set_generation_for_test(retired, u32::MAX);
+    assert_eq!(arena.dealloc(free), 2);
+    assert_eq!(arena.dealloc(retired), 3);
+    let physical = arena.physical();
+    assert_eq!(physical.count, 1);
+    assert_eq!(physical.slots.len(), 3);
+    assert_eq!(physical.free, &[u32::try_from(free).expect("fixture index fits")]);
+    assert_eq!(physical.slots.len() - physical.count as usize - physical.free.len(), 1);
+    assert!(physical.retire_exhausted);
+    assert_eq!(physical.generations.len(), physical.slots.len());
+    assert_eq!(physical.occupied.len(), 1);
+    let (slot_capacity, occupied_capacity, free_capacity, generation_capacity) = arena.capacities_for_test();
+    assert!(slot_capacity >= physical.slots.len());
+    assert!(generation_capacity >= physical.generations.len());
+    assert!(occupied_capacity >= physical.occupied.len());
+    assert!(free_capacity >= physical.free.len());
+    let requested_bytes = slot_capacity * std::mem::size_of::<u64>()
+        + generation_capacity * std::mem::size_of::<u32>()
+        + occupied_capacity * std::mem::size_of::<u64>()
+        + free_capacity * std::mem::size_of::<u32>();
+    assert!(requested_bytes > physical.count as usize * std::mem::size_of::<u64>());
+    assert_eq!(arena.generation(live), 0);
+}
+
+#[test]
+fn graph_arena_capacity_covers_live_nodes() {
+    fn accounted<T: Default>(arena: &crate::arena::Arena<T>) -> (usize, usize, usize) {
+        let physical = arena.physical();
+        let (slots, occupied, free, generations) = arena.capacities_for_test();
+        assert!(slots >= physical.slots.len());
+        assert!(occupied >= physical.occupied.len());
+        assert!(free >= physical.free.len());
+        assert!(generations >= physical.generations.len());
+        assert_eq!(physical.generations.len(), physical.slots.len());
+        let live = physical.count as usize * std::mem::size_of::<T>();
+        let capacity_bytes = slots * std::mem::size_of::<T>()
+            + occupied * std::mem::size_of::<u64>()
+            + free * std::mem::size_of::<u32>()
+            + generations * std::mem::size_of::<u32>();
+        (
+            live,
+            capacity_bytes,
+            physical.slots.len() - physical.count as usize - physical.free.len(),
+        )
+    }
+
+    let mut graph: GvGraph<u64, u64, 8> = checked_fixture(5, 3, None);
+    for step in 0..64 {
+        graph.observe(step % 16, 6);
+    }
+    let (g_live, g_capacity_bytes, g_retired) = accounted(&graph.gnodes);
+    let (v_live, v_capacity_bytes, v_retired) = accounted(&graph.vnodes);
+    assert_eq!(graph.gnodes.count(), graph.node_count());
+    assert!(g_live > 0 && v_live > 0);
+    assert!(g_capacity_bytes >= g_live && v_capacity_bytes >= v_live);
+    assert_eq!(g_retired + v_retired, 0, "ordinary growth does not retire public identities");
+    let mut rounded: GvGraph<u64, f64, 8> = checked_fixture(5.0, 3, None);
+    for step in 0..64 {
+        rounded.observe(step % 16, 6.0);
+    }
+    let rounded_spatial = accounted(&rounded.gnodes);
+    let rounded_value_tree = accounted(&rounded.vnodes);
+    assert_eq!(rounded.gnodes.count(), rounded.node_count());
+    assert!(rounded_spatial.0 > 0 && rounded_value_tree.0 > 0);
+    assert!(rounded_spatial.1 >= rounded_spatial.0 && rounded_value_tree.1 >= rounded_value_tree.0);
+    assert_eq!(rounded_spatial.2 + rounded_value_tree.2, 0);
+}
+
 // These ignored fixtures are selected one at a time by an external allocation
 // profiler. Their graph and extraction work is deliberately free of checker
 // formatting, so the resulting allocation stacks describe peaks during
@@ -4364,6 +4565,33 @@ fn profile_exact_live_storage() {
         owner.observe(step % 256, 6).expect("profile observation");
     }
     std::hint::black_box(owner);
+}
+
+#[test]
+#[ignore = "external exact extraction allocation profile"]
+fn profile_exact_extraction() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, u64, 8>(5, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6).expect("profile observation");
+    }
+    let image = owner.ready().expect("ready profile graph").extract();
+    let reconstructed = image.reconstruct(8);
+    std::hint::black_box((owner, image, reconstructed));
+}
+
+#[test]
+#[ignore = "external exact bound reconstruction allocation profile"]
+fn profile_exact_bound_reconstruction() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, u64, 8>(5, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6).expect("profile observation");
+    }
+    let reconstructed = owner
+        .ready()
+        .expect("ready profile graph")
+        .try_reconstruct(8)
+        .expect("profile reconstruction");
+    std::hint::black_box((owner, reconstructed));
 }
 
 #[test]
@@ -4386,6 +4614,21 @@ fn profile_float_extraction() {
     let image = owner.ready().expect("ready profile graph").extract();
     let reconstructed = image.reconstruct(8);
     std::hint::black_box((owner, image, reconstructed));
+}
+
+#[test]
+#[ignore = "external rounded bound reconstruction allocation profile"]
+fn profile_float_bound_reconstruction() {
+    let mut owner = crate::GraphOwner::new(checked_fixture::<u64, f64, 8>(5.0, 3, None));
+    for step in 0..2_048_u64 {
+        owner.observe(step % 256, 6.0).expect("profile observation");
+    }
+    let reconstructed = owner
+        .ready()
+        .expect("ready profile graph")
+        .try_reconstruct(8)
+        .expect("profile reconstruction");
+    std::hint::black_box((owner, reconstructed));
 }
 
 #[cfg(feature = "dynamic-contour-tracking")]
