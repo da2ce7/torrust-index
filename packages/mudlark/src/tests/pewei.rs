@@ -44,7 +44,7 @@
 //! | [`rounded_image_total_has_no_exact_certificate`] | rounded and undeclared carriers retain subtraction checks without an exact-total certificate |
 //! | [`image_validation_checks_layer_cutoff_orientation`] | asymmetric subtraction is checked when one sibling lies beyond the requested layer |
 //! | [`non_dyadic_float_energy_validates_and_reconstructs`] | rounded float energy remains valid |
-//! | [`image_deserialization_refuses_missing_and_old_geometry_version`] | checked image import |
+//! | [`image_deserialization_requires_root_total_and_geometry_version_two`] | checked image import |
 //! | [`image_validation_rejects_malformed_cell_combinations`] | specific start, depth and end errors, including a hidden layer |
 //! | [`host_envelope_example_dispatches_before_positional_payload`] | host adapter example rejects an old positional shape before decoding |
 //!
@@ -191,6 +191,7 @@ fn signed_cancellation_image() -> Pewei<u8, SignedByte> {
         domain_end: crate::Endpoint::Value(2),
         domain_bits: 1,
         geometry_version: 2,
+        root_total: SignedByte(100),
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -260,7 +261,10 @@ fn unsigned_image_total_refuses_overflow() {
         domain_end: crate::Endpoint::Value(2),
         domain_bits: 1,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: Default::default(),
+        // This detached payload has no root record; its visible fold is the
+        // operation under test, so it declares a partial image.
+        v_depth_limit: Some(0),
         layers: vec![Layer {
             transitions: vec![],
             terminals: vec![
@@ -317,6 +321,7 @@ fn full_width_invisible_half_carries_child_depth() {
         domain_end: crate::Endpoint::AboveMax,
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 50,
         v_depth_limit: Some(1),
         layers: vec![
             Layer {
@@ -387,6 +392,7 @@ fn non_dyadic_float_energy_validates_and_reconstructs() {
         domain_end: crate::Endpoint::AboveMax,
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 0.7 + 0.1,
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -449,6 +455,7 @@ fn image_validation_rejects_entry_inside_terminal() {
 fn image_validation_rejects_underfunded_visible_child() {
     let mut image = two_layer_pewei();
     image.layers[0].transitions[0].total = 20;
+    image.root_total = 20;
     assert!(image.validate().unwrap_err().to_string().contains("visible child energy"));
 }
 
@@ -488,7 +495,7 @@ fn image_validation_rejects_malformed_cell_combinations() {
 
 #[cfg(feature = "serde")]
 #[test]
-fn image_deserialization_refuses_missing_and_old_geometry_version() {
+fn image_deserialization_requires_root_total_and_geometry_version_two() {
     let graph: crate::GvGraph<u8, u64, 8> = crate::tests::checked_fixture(5, 3, None);
     let image = graph.extract();
     let encoded = serde_json::to_value(&image).expect("serialize image");
@@ -498,6 +505,10 @@ fn image_deserialization_refuses_missing_and_old_geometry_version() {
     let mut missing = encoded.clone();
     missing.as_object_mut().expect("image object").remove("geometry_version");
     assert!(serde_json::from_value::<Pewei<u8, u64>>(missing).is_err());
+
+    let mut missing_total = encoded.clone();
+    missing_total.as_object_mut().expect("image object").remove("root_total");
+    assert!(serde_json::from_value::<Pewei<u8, u64>>(missing_total).is_err());
 
     let mut old = encoded;
     old["geometry_version"] = serde_json::json!(1);
@@ -617,6 +628,7 @@ fn empty_pewei_counts() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: Default::default(),
         v_depth_limit: None,
         layers: vec![],
     };
@@ -632,6 +644,7 @@ fn pewei_node_count_and_energy() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 50,
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -682,6 +695,7 @@ fn total_energy_f64() {
         domain_end: crate::Endpoint::Value(8.0),
         domain_bits: 3,
         geometry_version: 2,
+        root_total: 10.0,
         v_depth_limit: None,
         layers: vec![Layer {
             transitions: vec![Transition {
@@ -716,6 +730,7 @@ fn serde_round_trip_json() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 42,
         v_depth_limit: None,
         layers: vec![Layer {
             transitions: vec![],
@@ -805,6 +820,7 @@ fn reconstruct_empty_pewei() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: Default::default(),
         v_depth_limit: None,
         layers: vec![],
     };
@@ -823,6 +839,7 @@ fn reconstruct_single_terminal() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 42,
         v_depth_limit: None,
         layers: vec![Layer {
             transitions: vec![],
@@ -910,7 +927,8 @@ fn reconstruct_one_visible_one_invisible_remainder() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: 50,
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {
@@ -961,7 +979,8 @@ fn reconstruct_right_visible_left_invisible() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: 50,
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {
@@ -1050,6 +1069,7 @@ fn reconstruct_integer_rounding() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 51,
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -1088,8 +1108,14 @@ fn reconstruct_integer_rounding() {
     for visible in ["both", "left", "right"] {
         let mut image = p.clone();
         match visible {
-            "left" => image.layers[1].terminals.retain(|terminal| terminal.start == 0),
-            "right" => image.layers[1].terminals.retain(|terminal| terminal.start == 128),
+            "left" => {
+                image.layers[1].terminals.retain(|terminal| terminal.start == 0);
+                image.v_depth_limit = Some(1);
+            }
+            "right" => {
+                image.layers[1].terminals.retain(|terminal| terminal.start == 128);
+                image.v_depth_limit = Some(1);
+            }
             _ => {}
         }
         let spans = image.reconstruct(1);
@@ -1156,6 +1182,7 @@ fn opaque_integer_partition_and_refusal() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: OpaqueInteger(51),
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -1247,6 +1274,7 @@ fn both_visible_image<V: crate::Accumulator>(baseline: V, total: V, left: V, rig
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: total,
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -1395,6 +1423,7 @@ fn image_validation_checks_each_visible_child_from_remainder() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: OpaqueInteger(60),
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -1475,6 +1504,7 @@ fn reconstruct_f64_coordinates() {
         domain_end: crate::Endpoint::Value(8.0),
         domain_bits: 3,
         geometry_version: 2,
+        root_total: 10.0,
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -1527,6 +1557,7 @@ fn reconstruct_max_layer_clamped() {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 42,
         v_depth_limit: None,
         layers: vec![Layer {
             transitions: vec![],
@@ -1768,6 +1799,7 @@ fn two_layer_pewei() -> Pewei<u64, u64> {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 50,
         v_depth_limit: None,
         layers: vec![
             Layer {
@@ -1818,6 +1850,7 @@ fn three_layer_pewei() -> Pewei<u64, u64> {
         domain_end: crate::Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
+        root_total: 100,
         v_depth_limit: None,
         layers: vec![
             Layer {

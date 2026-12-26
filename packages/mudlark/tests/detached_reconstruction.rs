@@ -21,7 +21,8 @@ fn literal_image() -> Pewei<u64, f32> {
         domain_end: Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: 1.0,
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {

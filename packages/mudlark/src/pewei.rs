@@ -3,7 +3,7 @@
 
 //! PEWEI extraction snapshot types.
 //!
-//! A [`Pewei`] is an owned, serialisable **significance-ordered
+//! A [`Pewei`] is an owned, serialisable **V-depth-ordered
 //! snapshot** of a [`GvGraph`](crate::graph::GvGraph). Calling
 //! [`GvGraph::extract()`](crate::graph::GvGraph::extract) captures
 //! the graph's spatial intensity model as a portable, self-contained
@@ -25,21 +25,20 @@
 //! | Type           | Print analogy                                        |
 //! |----------------|------------------------------------------------------|
 //! | [`Pewei`]      | The contact print itself — complete developed image.  |
-//! | [`Layer`]      | One dye-coupler layer (coarse → fine detail).         |
+//! | [`Layer`]      | One dye-coupler layer at a V-Tree depth.              |
 //! | [`Transition`] | Crystal-aggregate boundary (macro → micro density).   |
 //! | [`Terminal`]   | Fully resolved grain — single crystal, single density.|
 //!
 //! ## Structure
 //!
-//! The snapshot is a sequence of **layers** ordered from most to
-//! least significant. Layer 0 holds the dominant energy structures;
-//! each subsequent layer adds progressively finer spatial detail.
+//! The snapshot is a sequence of **layers** ordered by increasing
+//! V-Tree depth. The layer index does not rank value or spatial detail.
 //! Within each layer, two populations appear:
 //!
 //! | Type           | Description                                          |
 //! |----------------|------------------------------------------------------|
 //! | [`Pewei`]      | Top-level snapshot: domain bounds + layers.           |
-//! | [`Layer`]      | One depth-level of the significance hierarchy.        |
+//! | [`Layer`]      | One V-Tree depth-level of the image.                   |
 //! | [`Transition`] | Region where sub-scale structure was confirmed.       |
 //! | [`Terminal`]   | Leaf region: finest-resolution measurement.           |
 //!
@@ -53,10 +52,10 @@
 //! g.observe(42, 10u64).unwrap();
 //! g.observe(200, 5u64).unwrap();
 //!
-//! // Make a contact print — extract the significance snapshot.
+//! // Make a contact print — extract the layered snapshot.
 //! let pewei = g.ready().unwrap().extract();
 //!
-//! // Walk the significance hierarchy layer by layer.
+//! // Walk the V-depth layers.
 //! for layer in &pewei.layers {
 //!     for tr in &layer.transitions {
 //!         // Regions with confirmed sub-structure.
@@ -111,10 +110,81 @@
 //!
 //! Introduced in Phase 4, Steps 3–4 (ADR-M-021, ADR-M-022, ADR-M-023).
 
-use crate::traits::consistency::{Tracked, domain_certified, exact_reconstruction, image_bits};
+use crate::invariants::{ConsistencyFinding, ConsistencyOutcome, ValidationStatus};
+use crate::traits::consistency::{RelationKind, RepresentedLeaf, Tracked, domain_certified, exact_reconstruction, image_bits};
 use crate::traits::{Accumulator, Coordinate, Proratable, ValueDomain, Weighable};
 use crate::view::Span;
 use crate::{Endpoint, Extent, GeometryError};
+
+type Evidence<V> = <<V as Accumulator>::Consistency as crate::traits::consistency::private::SealedPolicy<V>>::Evidence;
+type BoundEvidence<'a, V> = (&'a [BoundLayer<V>], &'a Evidence<V>, Tracked<V>);
+
+/// Assessment of the obligations requested by a progressive image.
+#[derive(Debug)]
+pub enum ImageValidation {
+    /// Every requested obligation was established.
+    Valid(crate::InvariantReport),
+    /// At least one obligation was disproved.
+    Invalid(GeometryError),
+    /// No obligation was disproved, but one could not be established.
+    Indeterminate(crate::InvariantReport),
+}
+
+/// Refusal from requiring a particular validation outcome.
+#[derive(Debug)]
+pub enum ImageValidationError {
+    /// The image disproves a required relation.
+    Invalid(GeometryError),
+    /// The available evidence does not establish a required relation.
+    Indeterminate(crate::InvariantReport),
+}
+
+impl std::fmt::Display for ImageValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(error) => write!(f, "invalid progressive image: {error}"),
+            Self::Indeterminate(report) => write!(f, "indeterminate progressive image: {report:?}"),
+        }
+    }
+}
+
+impl std::error::Error for ImageValidationError {}
+
+impl ImageValidation {
+    /// Require every requested obligation to have been established.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the image is invalid or its evidence is indeterminate.
+    pub fn require_valid(self) -> Result<crate::InvariantReport, ImageValidationError> {
+        match self {
+            Self::Valid(report) => Ok(report),
+            Self::Invalid(error) => Err(ImageValidationError::Invalid(error)),
+            Self::Indeterminate(report) => Err(ImageValidationError::Indeterminate(report)),
+        }
+    }
+
+    /// Accept established or unresolved relations, but never a disproved one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the disproved image relation.
+    pub fn accept_valid_or_indeterminate(self) -> Result<crate::InvariantReport, GeometryError> {
+        match self {
+            Self::Valid(report) | Self::Indeterminate(report) => Ok(report),
+            Self::Invalid(error) => Err(error),
+        }
+    }
+}
+
+/// The assessment outcome a reconstruction caller accepts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ValidationAcceptance {
+    /// Refuse if any requested relation remains indeterminate.
+    RequireValid,
+    /// Accept uncertainty, while still refusing a known failure.
+    AcceptValidOrIndeterminate,
+}
 
 /// A fallible reconstruction could not yield a valid span.
 ///
@@ -135,6 +205,8 @@ pub enum ReconstructionError {
     GraphNeedsRevalidation,
     /// The scalar image has invalid geometry or an invalid subtraction path.
     InvalidGeometry(GeometryError),
+    /// Strict validation could not establish a required numerical relation.
+    IndeterminateValidation(String),
     /// A detached subtraction was not representable. Geometry validation
     /// normally catches this first; this remains a defensive error for
     /// inconsistent custom arithmetic.
@@ -160,6 +232,7 @@ impl std::fmt::Display for ReconstructionError {
         match self {
             Self::GraphNeedsRevalidation => f.write_str("graph is interrupted; reconstruction is unavailable"),
             Self::InvalidGeometry(error) => write!(f, "invalid PEWEI geometry: {error}"),
+            Self::IndeterminateValidation(reason) => write!(f, "indeterminate PEWEI validation: {reason}"),
             Self::UnrepresentableSubtraction => f.write_str("unrepresentable detached subtraction"),
             Self::UnrepresentableAddition => f.write_str("unrepresentable detached addition"),
             Self::UnrepresentablePartition => f.write_str("unrepresentable detached partition"),
@@ -179,7 +252,8 @@ pub struct BoundSnapshot<C: Coordinate, V: Accumulator> {
     pub(crate) layers: Vec<BoundLayer<V>>,
     evidence: Option<<<V as Accumulator>::Consistency as crate::traits::consistency::private::SealedPolicy<V>>::Evidence>,
     binding: Vec<BoundLayerBinding<C>>,
-    root_binding: (C, Endpoint<C>, u32, u32, Option<u32>),
+    root_binding: (C, Endpoint<C>, u32, u32, Option<u32>, V),
+    root_pair: Option<Tracked<V>>,
 }
 
 pub struct BoundLayer<V: Accumulator> {
@@ -261,6 +335,7 @@ impl<C: Coordinate, V: Accumulator> BoundSnapshot<C, V> {
             image.domain_bits,
             image.geometry_version,
             image.v_depth_limit,
+            image.root_total,
         );
         Self {
             image,
@@ -268,7 +343,13 @@ impl<C: Coordinate, V: Accumulator> BoundSnapshot<C, V> {
             evidence,
             binding,
             root_binding,
+            root_pair: None,
         }
+    }
+
+    pub(crate) const fn with_root_pair(mut self, pair: Tracked<V>) -> Self {
+        self.root_pair = Some(pair);
+        self
     }
 
     pub(crate) fn into_image(self) -> Pewei<C, V> {
@@ -281,6 +362,10 @@ impl<C: Coordinate, V: Accumulator> BoundSnapshot<C, V> {
             || self.image.domain_bits != self.root_binding.2
             || self.image.geometry_version != self.root_binding.3
             || self.image.v_depth_limit != self.root_binding.4
+            || !same_value(self.image.root_total, self.root_binding.5)
+            || self
+                .root_pair
+                .is_some_and(|pair| !same_value(self.image.root_total, pair.parts().0))
             || self.binding.len() != self.image.layers.len()
             || self.layers.len() != self.image.layers.len()
         {
@@ -324,16 +409,30 @@ impl<C: Coordinate, V: Accumulator> BoundSnapshot<C, V> {
                         })
             })
     }
+
+    fn assess_validity(&self) -> Result<ImageValidation, ReconstructionError> {
+        if !self.binding_matches() {
+            return Err(ReconstructionError::InvalidEvidenceBinding);
+        }
+        let operands = self
+            .evidence
+            .as_ref()
+            .zip(self.root_pair)
+            .map(|(evidence, root_pair)| (self.layers.as_slice(), evidence, root_pair));
+        Ok(self.image.assess_validity_internal(operands))
+    }
 }
 
 impl<C: Coordinate, V: Accumulator + Proratable> BoundSnapshot<C, V> {
     pub(crate) fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError> {
-        if !self.binding_matches() {
-            return Err(ReconstructionError::InvalidEvidenceBinding);
-        }
+        let _accepted_report = self
+            .assess_validity()?
+            .accept_valid_or_indeterminate()
+            .map_err(ReconstructionError::InvalidGeometry)?;
         self.image.reconstruct_internal(
             max_layer,
             Some((&self.layers, self.evidence.as_ref().is_some_and(domain_certified::<V>))),
+            self.root_pair,
         )
     }
 }
@@ -341,12 +440,11 @@ impl<C: Coordinate, V: Accumulator + Proratable> BoundSnapshot<C, V> {
 // ── Pewei ────────────────────────────────────────────────────────────
 
 /// Progressive Entropic-Wavelet Exposure Image — the extracted
-/// significance-ordered snapshot of a [`GvGraph`](crate::graph::GvGraph)
+/// V-depth-ordered snapshot of a [`GvGraph`](crate::graph::GvGraph)
 ///
 /// A PEWEI captures the graph's spatial intensity model as an
-/// immutable, portable value. The layers are ordered by decreasing
-/// significance: layer 0 holds the dominant energy structures,
-/// deeper layers add progressively finer spatial detail.
+/// immutable, portable value. Layers follow V-Tree depth; this order
+/// does not rank entries by value or guarantee spatial refinement.
 ///
 /// *Photographic analogy:* the **contact print** — a complete,
 /// self-describing image made from the ever-changing negative
@@ -398,11 +496,14 @@ pub struct Pewei<C: Coordinate, V: Accumulator> {
     pub domain_bits: u32,
     /// Geometry format version.
     pub geometry_version: u32,
-    /// Layers in decreasing significance order (BFS depth 0 first).
-    pub layers: Vec<Layer<C, V>>,
+    /// Whole-domain total, independent of visible layers. Extraction copies
+    /// the graph's stored spatial-root total here.
+    pub root_total: V,
     /// `None` = full extraction (all V-Tree layers present).
     /// `Some(k)` = extraction was limited to V-Tree BFS depth ≤ k.
     pub v_depth_limit: Option<u32>,
+    /// Layers in V-Tree BFS depth order (depth 0 first).
+    pub layers: Vec<Layer<C, V>>,
 }
 
 #[cfg(feature = "serde")]
@@ -413,8 +514,9 @@ struct PeweiWire<C: Coordinate, V: Accumulator> {
     domain_end: Endpoint<C>,
     domain_bits: u32,
     geometry_version: u32,
-    layers: Vec<Layer<C, V>>,
+    root_total: V,
     v_depth_limit: Option<u32>,
+    layers: Vec<Layer<C, V>>,
 }
 
 #[cfg(feature = "serde")]
@@ -430,10 +532,14 @@ where
             domain_end: wire.domain_end,
             domain_bits: wire.domain_bits,
             geometry_version: wire.geometry_version,
-            layers: wire.layers,
+            root_total: wire.root_total,
             v_depth_limit: wire.v_depth_limit,
+            layers: wire.layers,
         };
-        image.validate().map_err(serde::de::Error::custom)?;
+        let _accepted_report = image
+            .assess_validity()
+            .accept_valid_or_indeterminate()
+            .map_err(serde::de::Error::custom)?;
         Ok(image)
     }
 }
@@ -443,14 +549,35 @@ struct ImageEntry<C, V> {
     depth: u32,
     start: C,
     baseline: Option<V>,
+    children_total: Option<V>,
     total: V,
 }
 
-fn find_image_entry<C: Coordinate, V>(entries: &[ImageEntry<C, V>], depth: u32, start: C) -> Option<&ImageEntry<C, V>> {
+fn find_image_entry_index<C: Coordinate, V>(entries: &[ImageEntry<C, V>], depth: u32, start: C) -> Option<usize> {
     entries
         .binary_search_by(|entry| entry.depth.cmp(&depth).then_with(|| entry.start.total_cmp(&start)))
         .ok()
-        .map(|index| &entries[index])
+}
+
+fn find_image_entry<C: Coordinate, V>(entries: &[ImageEntry<C, V>], depth: u32, start: C) -> Option<&ImageEntry<C, V>> {
+    find_image_entry_index(entries, depth, start).map(|index| &entries[index])
+}
+
+fn assess_native_relation<V: Accumulator>(
+    site: &'static str,
+    context: String,
+    observed: Option<V>,
+    limit: V,
+    equality: bool,
+    report: &mut crate::InvariantReport,
+) {
+    let outcome = match observed.and_then(|value| value.partial_cmp(&limit)) {
+        Some(std::cmp::Ordering::Equal) => ConsistencyOutcome::Equal,
+        Some(std::cmp::Ordering::Less) if !equality => ConsistencyOutcome::Equal,
+        Some(_) => ConsistencyOutcome::Mismatch,
+        None => ConsistencyOutcome::Indeterminate("checked fold unavailable or values unordered".to_string()),
+    };
+    report.assessments.push(ConsistencyFinding { site, context, outcome });
 }
 
 impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
@@ -483,6 +610,53 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// assert!(image.validate().is_ok());
     /// ```
     pub fn validate(&self) -> Result<(), GeometryError> {
+        self.validate_entries().map(|_| ())
+    }
+
+    fn validate_entries(&self) -> Result<Vec<ImageEntry<C, V>>, GeometryError> {
+        self.validate_image_header()?;
+
+        let mut seen: Vec<ImageEntry<C, V>> = Vec::new();
+        for (index, layer) in self.layers.iter().enumerate() {
+            let layer_depth = u32::try_from(index).map_err(|_| GeometryError::new("too many image layers"))?;
+            if self.v_depth_limit.is_some_and(|limit| layer_depth > limit) {
+                return Err(GeometryError::new("image layer exceeds extraction depth limit"));
+            }
+            for terminal in &layer.terminals {
+                if terminal.v_depth != layer_depth {
+                    return Err(GeometryError::new("terminal V depth differs from its layer"));
+                }
+                self.validate_entry(terminal.start, terminal.end, terminal.depth)?;
+                seen.push(ImageEntry {
+                    depth: terminal.depth,
+                    start: terminal.start,
+                    baseline: None,
+                    children_total: None,
+                    total: terminal.intensity,
+                });
+            }
+            for transition in &layer.transitions {
+                if transition.v_depth != layer_depth {
+                    return Err(GeometryError::new("transition V depth differs from its layer"));
+                }
+                if transition.depth == self.domain_bits {
+                    return Err(GeometryError::new("transition is at final depth"));
+                }
+                self.validate_entry(transition.start, transition.end, transition.depth)?;
+                seen.push(ImageEntry {
+                    depth: transition.depth,
+                    start: transition.start,
+                    baseline: Some(transition.baseline),
+                    children_total: Some(transition.refinement),
+                    total: transition.total,
+                });
+            }
+        }
+        self.validate_collected_entries(&mut seen)?;
+        Ok(seen)
+    }
+
+    fn validate_image_header(&self) -> Result<(), GeometryError> {
         if self.geometry_version != 2 {
             return Err(GeometryError::new("unsupported geometry version"));
         }
@@ -495,44 +669,39 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
         if self.domain_end != C::domain_end(self.domain_bits) {
             return Err(GeometryError::new("invalid domain end"));
         }
+        Ok(())
+    }
 
-        let mut seen: Vec<ImageEntry<C, V>> = Vec::new();
-        for layer in &self.layers {
-            for terminal in &layer.terminals {
-                self.validate_entry(terminal.start, terminal.end, terminal.depth)?;
-                seen.push(ImageEntry {
-                    depth: terminal.depth,
-                    start: terminal.start,
-                    baseline: None,
-                    total: terminal.intensity,
-                });
-            }
-            for transition in &layer.transitions {
-                if transition.depth == self.domain_bits {
-                    return Err(GeometryError::new("transition is at final depth"));
-                }
-                self.validate_entry(transition.start, transition.end, transition.depth)?;
-                seen.push(ImageEntry {
-                    depth: transition.depth,
-                    start: transition.start,
-                    baseline: Some(transition.baseline),
-                    total: transition.total,
-                });
-            }
-        }
+    fn validate_collected_entries(&self, seen: &mut [ImageEntry<C, V>]) -> Result<(), GeometryError> {
         seen.sort_by(|left, right| left.depth.cmp(&right.depth).then_with(|| left.start.total_cmp(&right.start)));
         for pair in seen.windows(2) {
             if pair[0].depth == pair[1].depth && pair[0].start.total_cmp(&pair[1].start).is_eq() {
                 return Err(GeometryError::new("duplicate cell identity"));
             }
         }
-        for entry in &seen {
+        if self.v_depth_limit.is_none() && seen.is_empty() && self.root_total != V::zero() {
+            return Err(GeometryError::new("complete empty image has a nonzero root total"));
+        }
+        let root = find_image_entry(seen, 0, C::zero());
+        if self.v_depth_limit.is_none() && !seen.is_empty() && root.is_none() {
+            return Err(GeometryError::new("complete image has no root record"));
+        }
+        if let Some(root) = root
+            && !same_value(root.total, self.root_total)
+        {
+            return Err(GeometryError::new("root record differs from root total"));
+        }
+        for entry in seen.iter() {
             let mut ancestor_start = C::zero();
             for ancestor_depth in 0..entry.depth {
-                if let Some(ancestor) = find_image_entry(&seen, ancestor_depth, ancestor_start)
-                    && ancestor.baseline.is_none()
-                {
-                    return Err(GeometryError::new("entry lies inside a terminal"));
+                match find_image_entry(seen, ancestor_depth, ancestor_start) {
+                    Some(ancestor) if ancestor.baseline.is_none() => {
+                        return Err(GeometryError::new("entry lies inside a terminal"));
+                    }
+                    None if self.v_depth_limit.is_none() => {
+                        return Err(GeometryError::new("complete image has a missing spatial parent"));
+                    }
+                    Some(_) | None => {}
                 }
                 let midpoint =
                     C::midpoint(ancestor_start, ancestor_depth, self.domain_bits).expect("valid ancestor has a midpoint");
@@ -546,8 +715,8 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                     .checked_sub(baseline)
                     .ok_or_else(|| GeometryError::new("transition total cannot subtract baseline"))?;
                 let midpoint = C::midpoint(entry.start, entry.depth, self.domain_bits).expect("transition has children");
-                let left = find_image_entry(&seen, entry.depth + 1, entry.start);
-                let right = find_image_entry(&seen, entry.depth + 1, midpoint);
+                let left = find_image_entry(seen, entry.depth + 1, entry.start);
+                let right = find_image_entry(seen, entry.depth + 1, midpoint);
                 for (side, child) in [("left", left), ("right", right)] {
                     if let Some(child) = child {
                         remainder.checked_sub(child.total).ok_or_else(|| {
@@ -577,7 +746,176 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                 }
             }
         }
+        if self.v_depth_limit.is_none()
+            && crate::traits::exact_addition_declared::<V>()
+            && let Ok(visible_total) = self.try_total_energy()
+            && visible_total != self.root_total
+        {
+            return Err(GeometryError::new("complete image visible total differs from root total"));
+        }
         Ok(())
+    }
+
+    /// Assess the stored image without treating an unavailable numerical
+    /// comparison as proof of corruption or as a conservation certificate.
+    #[must_use]
+    pub fn assess_validity(&self) -> ImageValidation {
+        self.assess_validity_internal(None)
+    }
+
+    fn assess_validity_internal(&self, bounds: Option<BoundEvidence<'_, V>>) -> ImageValidation {
+        let entries = match self.validate_entries() {
+            Ok(entries) => entries,
+            Err(error) => return ImageValidation::Invalid(error),
+        };
+        let mut report = crate::InvariantReport::default();
+        self.assess_exact_relations(&entries, &mut report);
+        if self.v_depth_limit.is_none() {
+            if crate::traits::exact_addition_declared::<V>() || exact_reconstruction::<V>() {
+                let outcome = match self.try_visible_energy() {
+                    Err(error) => ConsistencyOutcome::Indeterminate(format!("C16: visible fold unavailable: {error}")),
+                    Ok(visible) if visible == self.root_total => ConsistencyOutcome::Equal,
+                    Ok(_) => ConsistencyOutcome::Mismatch,
+                };
+                report.assessments.push(ConsistencyFinding {
+                    site: "C16",
+                    context: format!("visible image against root_total={:?}", self.root_total),
+                    outcome,
+                });
+            } else if let Some((bound_layers, evidence, root_pair)) = bounds {
+                let mut values = Vec::new();
+                for (layer, bound_layer) in self.layers.iter().zip(bound_layers) {
+                    values.extend(layer.transitions.iter().map(|transition| {
+                        Tracked::from_leaf(RepresentedLeaf::from_detached_baseline(&DetachedBaseline::new(
+                            transition.baseline,
+                        )))
+                    }));
+                    values.extend(bound_layer.terminals.iter().copied());
+                }
+                crate::invariants::assess_tracked_fold("C16", values, root_pair, evidence, RelationKind::Sum, &mut report);
+            } else {
+                report.assessments.push(ConsistencyFinding {
+                    site: "C16",
+                    context: format!("visible image against root_total={:?}", self.root_total),
+                    outcome: ConsistencyOutcome::Indeterminate("scalar image has no private sum evidence".to_string()),
+                });
+            }
+        }
+        match report.status() {
+            ValidationStatus::Valid => ImageValidation::Valid(report),
+            ValidationStatus::Indeterminate => ImageValidation::Indeterminate(report),
+            ValidationStatus::Invalid => {
+                let failed = report
+                    .assessments
+                    .iter()
+                    .find(|finding| matches!(finding.outcome, ConsistencyOutcome::Mismatch));
+                ImageValidation::Invalid(GeometryError::new(format!("image relation failed: {failed:?}")))
+            }
+        }
+    }
+
+    fn assess_exact_relations(&self, entries: &[ImageEntry<C, V>], report: &mut crate::InvariantReport) {
+        if !crate::traits::exact_addition_declared::<V>() {
+            return;
+        }
+        let nonnegative = V::DOMAIN == ValueDomain::NonNegative;
+        if nonnegative {
+            assess_native_relation(
+                "C17",
+                "root total is nonnegative".to_string(),
+                Some(V::zero()),
+                self.root_total,
+                false,
+                report,
+            );
+        }
+        for entry in entries {
+            if nonnegative {
+                for (name, value) in [
+                    ("record total", entry.total),
+                    ("baseline", entry.baseline.unwrap_or_else(V::zero)),
+                    ("children total", entry.children_total.unwrap_or_else(V::zero)),
+                ] {
+                    assess_native_relation(
+                        "C17",
+                        format!("{name} at {:?}", entry.start),
+                        Some(V::zero()),
+                        value,
+                        false,
+                        report,
+                    );
+                }
+            }
+            let Some(baseline) = entry.baseline else { continue };
+            let children_total = entry.children_total.expect("transition has child aggregate");
+            assess_native_relation(
+                "C17",
+                format!("transition total at {:?}", entry.start),
+                baseline.checked_add(children_total),
+                entry.total,
+                true,
+                report,
+            );
+            let midpoint = C::midpoint(entry.start, entry.depth, self.domain_bits).expect("transition has children");
+            let left = find_image_entry(entries, entry.depth + 1, entry.start);
+            let right = find_image_entry(entries, entry.depth + 1, midpoint);
+            if nonnegative && (left.is_some() || right.is_some()) {
+                let immediate = [left, right]
+                    .into_iter()
+                    .flatten()
+                    .try_fold(V::zero(), |sum, child| sum.checked_add(child.total));
+                assess_native_relation(
+                    "C17",
+                    format!("immediate child fold at {:?}", entry.start),
+                    immediate,
+                    children_total,
+                    left.is_some() && right.is_some(),
+                    report,
+                );
+            }
+        }
+        if !nonnegative || self.v_depth_limit.is_none() {
+            return;
+        }
+        // A visible record belongs to its nearest visible ancestor. Each
+        // group's records are disjoint frontier cells, including across gaps.
+        let mut frontiers: Vec<Vec<(C, V)>> = vec![Vec::new(); entries.len() + 1];
+        for entry in entries {
+            let mut start = C::zero();
+            let mut nearest = None;
+            for depth in 0..entry.depth {
+                if let Some(index) = find_image_entry_index(entries, depth, start) {
+                    nearest = Some(index);
+                }
+                let midpoint = C::midpoint(start, depth, self.domain_bits).expect("valid ancestor has a midpoint");
+                if entry.start >= midpoint {
+                    start = midpoint;
+                }
+            }
+            frontiers[nearest.map_or(0, |index| index + 1)].push((entry.start, entry.total));
+        }
+        for (index, frontier) in frontiers.iter_mut().enumerate() {
+            if frontier.is_empty() {
+                continue;
+            }
+            frontier.sort_by(|left, right| left.0.total_cmp(&right.0));
+            let limit = if index == 0 {
+                self.root_total
+            } else if let Some(value) = entries[index - 1].children_total {
+                value
+            } else {
+                continue;
+            };
+            let sum = frontier.iter().try_fold(V::zero(), |sum, (_, value)| sum.checked_add(*value));
+            assess_native_relation(
+                "C18",
+                format!("visible frontier under index {index}"),
+                sum,
+                limit,
+                false,
+                report,
+            );
+        }
     }
 
     fn validate_entry(&self, start: C, end: Endpoint<C>, depth: u32) -> Result<(), GeometryError> {
@@ -645,12 +983,11 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
         self.layers.iter().map(|l| l.transitions.len() + l.terminals.len()).sum()
     }
 
-    /// Checked total energy: sum of all terminal intensities plus all
-    /// transition baselines. Equals the G-root sum when extracted
-    /// from a consistent, fully-extracted tree. For a depth-limited
-    /// extraction (`v_depth_limit.is_some()`), returns only the energy
-    /// of the visible layers. Returns `V::zero()` for an empty
-    /// snapshot.
+    /// Checked fold of the transition baselines and terminal totals stored
+    /// in this image. This is a visible-payload diagnostic, not the domain's
+    /// independent [`root_total`](Self::root_total). Records behind a missing
+    /// spatial parent are included even though reconstruction leaves them
+    /// unplaced. An empty set of layers folds to `V::zero()`.
     ///
     /// This walks all layers — $O(n)$ where $n$ is `node_count()`.
     ///
@@ -664,7 +1001,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// g.observe(42, 10u64).unwrap();
     /// g.observe(200, 5u64).unwrap();
     /// let pewei = g.ready().unwrap().extract();
-    /// assert_eq!(pewei.try_total_energy(), Ok(15));
+    /// assert_eq!(pewei.try_visible_energy(), Ok(15));
     /// ```
     /// The fold returns the first unrepresentable addition.
     ///
@@ -672,7 +1009,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     ///
     /// Returns [`ReconstructionError::UnrepresentableAddition`] when a
     /// performed addition has no represented result.
-    pub fn try_total_energy(&self) -> Result<V, ReconstructionError> {
+    pub fn try_visible_energy(&self) -> Result<V, ReconstructionError> {
         let mut acc = V::zero();
         for layer in &self.layers {
             for t in &layer.transitions {
@@ -687,6 +1024,11 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
             }
         }
         Ok(acc)
+    }
+
+    #[doc(hidden)]
+    pub fn try_total_energy(&self) -> Result<V, ReconstructionError> {
+        self.try_visible_energy()
     }
 
     /// Sum image energy, panicking if the detached fold is not representable.
@@ -781,20 +1123,21 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// addition, subtraction or partition, or a negative nonnegative-domain span without a usable
     /// certificate (or beyond that certificate).
     pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError> {
-        self.reconstruct_internal(max_layer, None)
+        self.reconstruct_internal(max_layer, None, None)
     }
 
     fn reconstruct_internal(
         &self,
         max_layer: usize,
         bounds: Option<(&[BoundLayer<V>], bool)>,
+        root_pair: Option<Tracked<V>>,
     ) -> Result<Vec<Span<C, V>>, ReconstructionError> {
         self.validate().map_err(ReconstructionError::InvalidGeometry)?;
         if self.layers.is_empty() {
             return Ok(vec![Span {
                 start: self.domain_start,
                 end: self.domain_end,
-                intensity: V::zero(),
+                intensity: self.root_total,
                 depth: 0,
             }]);
         }
@@ -818,6 +1161,7 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
             } else {
                 DetachedValue::scalar(V::zero())
             },
+            root_pair.map_or_else(|| DetachedValue::scalar(self.root_total), DetachedValue::stored),
             &mut output,
         )?;
         Ok(output)
@@ -1083,22 +1427,16 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
     region: (C, Endpoint<C>),
     g_depth: usize,
     accumulated: DetachedValue<V>,
+    assigned: DetachedValue<V>,
     output: &mut Vec<Span<C, V>>,
 ) -> Result<(), ReconstructionError> {
-    let lookup = context.lookup;
     let layers = context.layers;
     let bounds = context.bounds;
     let domain_bits = context.domain_bits;
     let (start, end) = region;
     let certified = bounds.is_some_and(|(_, valid)| valid);
-    match lookup.get(start, g_depth) {
-        None => output.push(Span {
-            start,
-            end,
-            intensity: accumulated.emit(certified)?,
-            depth: u32::try_from(g_depth)
-                .map_err(|_| ReconstructionError::InvalidGeometry(GeometryError::new("depth exceeds image range")))?,
-        }),
+    match context.lookup.get(start, g_depth) {
+        None => output.push(unrecorded_span(region, g_depth, accumulated, assigned, certified)?),
         Some(nr @ NodeRef::Terminal { layer, idx }) => {
             let t = &layers[layer as usize].terminals[idx as usize];
             let value = accumulated.add(node_total(layers, bounds, nr))?;
@@ -1122,17 +1460,38 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
             let total = node_total(layers, bounds, NodeRef::Transition { layer, idx });
             let mid = C::midpoint(start, tr.depth, domain_bits).expect("transition must have children");
             let child_depth = g_depth + 1;
-            let left_ref = lookup.get(start, child_depth);
-            let right_ref = lookup.get(mid, child_depth);
+            let left_ref = context.lookup.get(start, child_depth);
+            let right_ref = context.lookup.get(mid, child_depth);
             match (left_ref, right_ref) {
-                (Some(_), Some(_)) => {
+                (Some(left_nr), Some(right_nr)) => {
                     let (left_bg, right_bg) = accumulated.add(baseline)?.checked_partition_half()?;
-                    descend(context, (start, Endpoint::Value(mid)), child_depth, left_bg, output)?;
-                    descend(context, (mid, end), child_depth, right_bg, output)?;
+                    descend(
+                        context,
+                        (start, Endpoint::Value(mid)),
+                        child_depth,
+                        left_bg,
+                        node_total(layers, bounds, left_nr),
+                        output,
+                    )?;
+                    descend(
+                        context,
+                        (mid, end),
+                        child_depth,
+                        right_bg,
+                        node_total(layers, bounds, right_nr),
+                        output,
+                    )?;
                 }
                 (Some(left_nr), None) => {
                     let (left_bg, right_bg) = accumulated.add(baseline)?.checked_partition_half()?;
-                    descend(context, (start, Endpoint::Value(mid)), child_depth, left_bg, output)?;
+                    descend(
+                        context,
+                        (start, Endpoint::Value(mid)),
+                        child_depth,
+                        left_bg,
+                        node_total(layers, bounds, left_nr),
+                        output,
+                    )?;
                     let remainder = total.sub(baseline)?.sub(node_total(layers, bounds, left_nr))?;
                     output.push(Span {
                         start: mid,
@@ -1150,7 +1509,14 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
                         intensity: left_bg.add(remainder)?.emit(certified)?,
                         depth: tr.depth + 1,
                     });
-                    descend(context, (mid, end), child_depth, right_bg, output)?;
+                    descend(
+                        context,
+                        (mid, end),
+                        child_depth,
+                        right_bg,
+                        node_total(layers, bounds, right_nr),
+                        output,
+                    )?;
                 }
                 (None, None) => output.push(Span {
                     start,
@@ -1164,14 +1530,28 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
     Ok(())
 }
 
+fn unrecorded_span<C: Coordinate, V: Accumulator>(
+    region: (C, Endpoint<C>),
+    depth: usize,
+    accumulated: DetachedValue<V>,
+    assigned: DetachedValue<V>,
+    certified: bool,
+) -> Result<Span<C, V>, ReconstructionError> {
+    Ok(Span {
+        start: region.0,
+        end: region.1,
+        intensity: accumulated.add(assigned)?.emit(certified)?,
+        depth: u32::try_from(depth)
+            .map_err(|_| ReconstructionError::InvalidGeometry(GeometryError::new("depth exceeds image range")))?,
+    })
+}
+
 // ── Layer ────────────────────────────────────────────────────────────
 
-/// One depth-level of the significance hierarchy
+/// One depth-level of the V-Tree image
 ///
-/// Layer 0 contains the dominant energy structures — the most
-/// significant regions the index has identified. Each subsequent
-/// layer adds finer spatial detail that was validated against the
-/// layers above.
+/// Layers follow increasing V-Tree depth. An early layer need not hold
+/// more value or a coarser spatial region than a later layer.
 ///
 /// *Photographic analogy:* a **dye-coupler layer** — coarse
 /// densities first, fine detail overlaid progressively
@@ -1186,8 +1566,7 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
 /// - **`terminals`**: leaf regions with no further subdivision —
 ///   the finest-resolution measurements available.
 ///
-/// Nodes within a layer are ordered by BFS encounter order,
-/// mirroring the V-Tree's competitive ranking.
+/// Nodes within a layer are ordered by BFS encounter order.
 ///
 /// # Examples
 ///
@@ -1199,7 +1578,7 @@ fn descend<C: Coordinate, V: Accumulator + Proratable>(
 /// # g.observe(42, 10u64).unwrap();
 /// let pewei = g.ready().unwrap().extract();
 ///
-/// // Layers are ordered by significance (most significant first).
+/// // Layers are ordered by V-Tree depth.
 /// assert!(!pewei.layers.is_empty());
 ///
 /// // Each layer has two populations: transitions and terminals.
@@ -1373,9 +1752,8 @@ impl<C: Coordinate, V: Accumulator> Transition<C, V> {
 /// `intensity` is the total accumulated energy from all observations
 /// routed to this region.
 ///
-/// In a [`Pewei`], terminals in early layers carry the most
-/// significant leaf measurements; terminals in deeper layers
-/// represent progressively finer or less significant regions.
+/// In a [`Pewei`], a terminal's layer is its V-Tree depth. It does not
+/// rank the terminal's value or spatial resolution.
 ///
 /// *Analogy: a **fully resolved grain** — the smallest developable
 /// unit in the emulsion. No internal structure; a single crystal,
@@ -1400,7 +1778,7 @@ impl<C: Coordinate, V: Accumulator> Transition<C, V> {
 /// let _range = (t.start, t.end);      // dyadic half-open interval
 /// let _energy = t.intensity;           // total routed energy (zero is valid)
 /// let _resolution = t.depth;           // G-Tree depth (spatial resolution)
-/// let _significance = t.v_depth;       // V-Tree depth (layer ordering)
+/// let _v_depth = t.v_depth;            // V-Tree depth (layer ordering)
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

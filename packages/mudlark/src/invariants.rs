@@ -69,6 +69,40 @@ pub struct InvariantReport {
     pub assessments: Vec<ConsistencyFinding>,
 }
 
+/// Summary of the obligations represented by an invariant report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ValidationStatus {
+    /// Every requested relation was established.
+    Valid,
+    /// A structural or numerical relation was disproved.
+    Invalid,
+    /// No relation was disproved, but at least one could not be established.
+    Indeterminate,
+}
+
+impl InvariantReport {
+    /// Classify the requested checks, giving a known failure precedence over uncertainty.
+    #[must_use]
+    pub fn status(&self) -> ValidationStatus {
+        if !self.violations.is_empty()
+            || self
+                .assessments
+                .iter()
+                .any(|finding| matches!(&finding.outcome, ConsistencyOutcome::Mismatch))
+        {
+            ValidationStatus::Invalid
+        } else if self
+            .assessments
+            .iter()
+            .any(|finding| !matches!(&finding.outcome, ConsistencyOutcome::Equal | ConsistencyOutcome::WithinBound))
+        {
+            ValidationStatus::Indeterminate
+        } else {
+            ValidationStatus::Valid
+        }
+    }
+}
+
 pub(crate) fn assess<V: Accumulator>(
     site: &'static str,
     expected: V,

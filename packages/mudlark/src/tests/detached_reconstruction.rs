@@ -304,7 +304,8 @@ fn rounded_image(left_visible: bool) -> Pewei<u64, f32> {
         domain_end: Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: 1.0,
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {
@@ -430,6 +431,7 @@ fn scalar_and_corrupt_bounds_refuse() {
 
     let mut corrupted_image = rounded_image(true);
     corrupted_image.layers[0].transitions[0].total = 0.5;
+    corrupted_image.root_total = 0.5;
     let original = Tracked::leaf_for_test(2f32.powi(-24)).add(Tracked::leaf_for_test(1.0));
     let corrupted = BoundSnapshot::new(
         corrupted_image,
@@ -473,7 +475,8 @@ fn signed_residuals_survive_without_evidence() {
         domain_end: Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: SignedF32::default(),
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {
@@ -552,7 +555,8 @@ fn exact_image<const SIGNED: bool>() -> Pewei<u64, ExactInt<SIGNED>> {
         domain_end: Endpoint::Value(256),
         domain_bits: 8,
         geometry_version: 2,
-        v_depth_limit: None,
+        root_total: ExactInt::default(),
+        v_depth_limit: Some(1),
         layers: vec![
             Layer {
                 transitions: vec![Transition {

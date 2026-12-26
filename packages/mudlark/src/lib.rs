@@ -130,7 +130,7 @@ pub(crate) mod vtree;
 #[doc(hidden)]
 pub mod invariants;
 mod rounding_count;
-pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
+pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport, ValidationStatus};
 
 // Testing affordance (2 of 2, ADR-M-032 §E2): shared test
 // infrastructure (config presets, plan runner, fluent builder,
@@ -200,7 +200,9 @@ pub use graph::{GvGraph, StructuralMutationCounts};
 pub use graph_owner::{GraphOwner, LimitChangeReport, MutationDiagnostics, OwnerMutationError, ReadyLimitSnapshot};
 pub use handle::GNodeId;
 pub use persistence::{CodecAllowance, CodecError, CodecLimits};
-pub use pewei::{Layer, Pewei, ReconstructionError, Terminal, Transition};
+pub use pewei::{
+    ImageValidation, ImageValidationError, Layer, Pewei, ReconstructionError, Terminal, Transition, ValidationAcceptance,
+};
 pub use plateau::{BasisEdge, Plateau};
 pub use rebalance::RepairFailure;
 pub use traits::{
