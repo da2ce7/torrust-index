@@ -16,7 +16,7 @@
 //!
 //! Most users will work primarily with [`Cell`] from point queries
 //! and sampling. [`Node`] appears when iterating the full tree in
-//! significance order via [`layers()`](crate::GvGraph::layers), and
+//! V-tree depth order via [`layers()`](crate::GvGraph::layers), and
 //! [`Span`] serves as the common denominator when you need only
 //! geometry + intensity.
 
@@ -251,8 +251,8 @@ impl<C: Coordinate, V: Accumulator> Cell<C, V> {
 /// both `own` (direct accumulation) and `sum` (own + children's
 /// sums), together with the node's categorical [`GState`]. Nodes
 /// are yielded by [`GvGraph::layers()`](crate::GvGraph::layers),
-/// which walks the V-Tree in significance order — highest-energy
-/// nodes first.
+/// which walks the V-Tree by depth. A layer does not rank its nodes
+/// by energy.
 ///
 /// # Examples
 ///

@@ -78,7 +78,8 @@ giving each public type exactly one canonical path.
 pub use contour_range::{BasisElement, ContourRange, ContourRangeEnergy};
 pub use gnode::GState;
 pub use handle::GNodeId;
-pub use pewei::{Layer, Pewei, Terminal, Transition};
+pub use pewei::{ImageValidation, ImageValidationError, Layer, Pewei,
+                Terminal, Transition, ValidationAcceptance};
 pub use plateau::{BasisEdge, Plateau};
 pub use view::{Cell, Node, Span};
 
@@ -87,6 +88,7 @@ pub use endpoint::Endpoint;
 pub use extent::Extent;
 pub use geometry_error::GeometryError;
 pub use pewei::ReconstructionError;
+pub use invariants::{InvariantReport, ValidationStatus};
 
 // Surface 2 — Film (opaque operational types).
 pub use config::{AddressableCapacity, BindingSource, CapacitySource, CheckedConfig,
@@ -379,6 +381,13 @@ stored visible payloads, including entries without visible spatial parents.
 The independent `root_total` field holds the extracted G-root total even when
 no layer is visible. `assess_validity() -> ImageValidation` checks geometry and
 the available numerical relations, returning Valid, Invalid or Indeterminate.
+`ImageValidationError` distinguishes invalid from indeterminate acceptance
+failures; a strict reconstruction reports the latter as
+`ReconstructionError::IndeterminateValidation`. An `InvariantReport` exposes
+its `ValidationStatus` and the numerical findings. C16 checks complete-image
+conservation, C17 checks exact local relations, and C18 checks represented
+nonnegative frontiers against their limits. An unavailable comparison remains
+indeterminate unless an independent exact prefix already disproves the limit.
 Geometry version 2 requires `root_total`; images missing it fail loading.
 Call `require_valid()` on that result for strict acceptance or
 `accept_valid_or_indeterminate()` to accept numerical uncertainty explicitly.
@@ -468,7 +477,7 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
 ```
 
 Methods: `width() -> Extent<C>`, available for every `V: Accumulator`, and
-`snr() -> Option<f64>` (`children_total / baseline`, `None` when baseline is zero),
+`snr() -> Option<f64>` (`children_total / baseline`, `None` unless the baseline weight is positive),
 which requires `V: Weighable`.
 
 > **`Transition.children_total` — stored child fold (§THEORY M-8.2).**
@@ -480,10 +489,11 @@ which requires `V: Weighable`.
 > different scalar bits.
 >
 > **`baseline` and `total` are authoritative.** The PEWEI reconstruction
-> code (`descend`) reads only those two fields; it never touches
-> `children_total`. The ratio reader `snr()` uses the stored child fold.
-> A caller-built field that does not represent its intended child contribution can
-> therefore give an incorrect ratio without affecting reconstruction.
+> code (`descend`) reads those two fields to form spans; it does not use
+> `children_total` as a span intensity. Assessment also reads
+> `children_total`: for declared exact addition, an incorrect child fold
+> can refuse the image before reconstruction. The ratio reader `snr()`
+> uses the stored child fold.
 >
 > **Consistency is checked on use.** The struct has all-`pub`
 > fields, so a caller can construct an inconsistent value via a struct

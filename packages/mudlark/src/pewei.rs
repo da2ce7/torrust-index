@@ -81,7 +81,7 @@
 //!
 //! discarded status:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: usize = std::mem::size_of::<GeometryError>();
@@ -91,7 +91,7 @@
 //!
 //! expect:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: usize = std::mem::size_of::<GeometryError>();
@@ -101,7 +101,7 @@
 //!
 //! unwrap:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: usize = std::mem::size_of::<GeometryError>();
@@ -111,7 +111,7 @@
 //!
 //! bare call:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: usize = std::mem::size_of::<GeometryError>();
@@ -121,7 +121,7 @@
 //!
 //! discarded result:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: usize = std::mem::size_of::<GeometryError>();
@@ -131,7 +131,7 @@
 //!
 //! drop:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: usize = std::mem::size_of::<GeometryError>();
@@ -141,7 +141,7 @@
 //!
 //! typed result:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: Result<(), GeometryError> = image.validate();
@@ -150,7 +150,7 @@
 //!
 //! associated function:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: usize = std::mem::size_of::<GeometryError>();
@@ -160,7 +160,7 @@
 //!
 //! Question-mark propagation:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) -> Result<(), GeometryError> {
 //!     image.validate()?;
@@ -170,39 +170,39 @@
 //!
 //! Old reconstruction arities also fail:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0061
 //! use torrust_mudlark::Pewei;
 //! fn old(image: &Pewei<u64, u64>) { let _ = image.reconstruct(0); }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0061
 //! use torrust_mudlark::Pewei;
 //! fn old(image: &Pewei<u64, u64>) { let _ = image.try_reconstruct(0); }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0061
 //! use torrust_mudlark::GvGraph;
 //! fn old(graph: &GvGraph<u64, u64, 8>) { let _ = graph.try_reconstruct(0); }
 //! ```
 //!
 //! An assessment is not a two-outcome result:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::Pewei;
 //! fn old(image: &Pewei<u64, u64>) { let _ = image.assess_validity().is_ok(); }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::Pewei;
 //! fn old(image: &Pewei<u64, u64>) { image.assess_validity().expect("valid"); }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use torrust_mudlark::Pewei;
 //! fn old(image: &Pewei<u64, u64>) { image.assess_validity().unwrap(); }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0277
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) -> Result<(), GeometryError> {
 //!     image.assess_validity()?;
@@ -210,7 +210,7 @@
 //! }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0308
 //! use torrust_mudlark::{GeometryError, Pewei};
 //! fn old(image: &Pewei<u64, u64>) {
 //!     let _: Result<(), GeometryError> = image.assess_validity();
@@ -318,13 +318,16 @@ impl std::error::Error for ImageValidationError {}
 
 impl ImageValidation {
     fn accept(self, acceptance: ValidationAcceptance) -> Result<crate::InvariantReport, ReconstructionError> {
-        match (self, acceptance) {
-            (Self::Valid(report) | Self::Indeterminate(report), ValidationAcceptance::AcceptValidOrIndeterminate)
-            | (Self::Valid(report), ValidationAcceptance::RequireValid) => Ok(report),
-            (Self::Invalid(error), _) => Err(ReconstructionError::InvalidGeometry(error)),
-            (Self::Indeterminate(report), ValidationAcceptance::RequireValid) => {
-                Err(ReconstructionError::IndeterminateValidation(format!("{report:?}")))
-            }
+        match acceptance {
+            ValidationAcceptance::RequireValid => self.require_valid().map_err(|error| match error {
+                ImageValidationError::Invalid(error) => ReconstructionError::InvalidGeometry(error),
+                ImageValidationError::Indeterminate(report) => {
+                    ReconstructionError::IndeterminateValidation(format!("{report:?}"))
+                }
+            }),
+            ValidationAcceptance::AcceptValidOrIndeterminate => self
+                .accept_valid_or_indeterminate()
+                .map_err(ReconstructionError::InvalidGeometry),
         }
     }
     /// Require every requested obligation to have been established.
@@ -750,7 +753,7 @@ fn find_image_entry<C: Coordinate, V>(entries: &[ImageEntry<C, V>], depth: u32, 
 
 fn assess_native_relation<V: Accumulator>(
     site: &'static str,
-    context: String,
+    context: impl FnOnce() -> String,
     observed: Option<V>,
     limit: V,
     equality: bool,
@@ -762,38 +765,83 @@ fn assess_native_relation<V: Accumulator>(
         Some(_) => ConsistencyOutcome::Mismatch,
         None => ConsistencyOutcome::Indeterminate("checked fold unavailable or values unordered".to_string()),
     };
-    report.assessments.push(ConsistencyFinding { site, context, outcome });
+    if !matches!(outcome, ConsistencyOutcome::Equal) {
+        report.assessments.push(ConsistencyFinding {
+            site,
+            context: context(),
+            outcome,
+        });
+    }
+}
+
+fn assessed_sum<V: Accumulator>(values: impl Iterator<Item = V> + Clone, limit: V, equality: bool) -> ConsistencyOutcome {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+
+    let zero = V::zero();
+    let prefix_is_lower_bound = crate::traits::exact_addition_declared::<V>()
+        && V::DOMAIN == ValueDomain::NonNegative
+        && matches!(limit.partial_cmp(&zero), Some(Equal | Greater))
+        && values
+            .clone()
+            .all(|value| matches!(value.partial_cmp(&zero), Some(Equal | Greater)));
+    let mut prefix = zero;
+    for value in values {
+        if prefix_is_lower_bound {
+            match prefix.partial_cmp(&limit) {
+                Some(Greater) => return ConsistencyOutcome::Mismatch,
+                None => return ConsistencyOutcome::Indeterminate("prefix comparison unavailable".to_string()),
+                Some(Equal | Less) => {}
+            }
+            if crate::traits::exact_difference_declared::<V>()
+                && let Some(allowance) = limit.checked_sub(prefix)
+            {
+                match value.partial_cmp(&allowance) {
+                    Some(Greater) => return ConsistencyOutcome::Mismatch,
+                    None => return ConsistencyOutcome::Indeterminate("remaining-allowance comparison unavailable".to_string()),
+                    Some(Equal | Less) => {}
+                }
+            }
+        }
+        let Some(next) = prefix.checked_add(value) else {
+            return ConsistencyOutcome::Indeterminate("checked fold unavailable".to_string());
+        };
+        prefix = next;
+        if prefix_is_lower_bound {
+            match prefix.partial_cmp(&limit) {
+                Some(Greater) => return ConsistencyOutcome::Mismatch,
+                None => return ConsistencyOutcome::Indeterminate("prefix comparison unavailable".to_string()),
+                Some(Equal | Less) => {}
+            }
+        }
+    }
+    match prefix.partial_cmp(&limit) {
+        Some(Equal | Less) if !equality => ConsistencyOutcome::Equal,
+        Some(Equal) => ConsistencyOutcome::Equal,
+        Some(_) => ConsistencyOutcome::Mismatch,
+        None => ConsistencyOutcome::Indeterminate("fold comparison unavailable".to_string()),
+    }
+}
+
+fn assess_sum_relation<V: Accumulator>(
+    site: &'static str,
+    context: impl FnOnce() -> String,
+    values: impl Iterator<Item = V> + Clone,
+    limit: V,
+    equality: bool,
+    report: &mut crate::InvariantReport,
+) {
+    let outcome = assessed_sum(values, limit, equality);
+    if !matches!(outcome, ConsistencyOutcome::Equal) {
+        report.assessments.push(ConsistencyFinding {
+            site,
+            context: context(),
+            outcome,
+        });
+    }
 }
 
 impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
-    /// Validates the complete detached geometry before reading it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for unsupported metadata, inconsistent cell identities,
-    /// terminal descendants, or an unavailable required transition subtraction.
-    /// For carriers declaring exact realised addition, a transition with both
-    /// children present must also have a representable contribution sum equal
-    /// to its stored total. Other carriers receive no exact-total certificate.
-    /// IEEE float subtraction, including infinity and NaN results, remains
-    /// representable and does not cause a validation error.
-    /// Validation takes O(E log E) for E entries at the supported fixed
-    /// coordinate widths.
-    ///
-    /// # Panics
-    ///
-    /// Panics only if a custom `Coordinate` implementation violates the
-    /// validated dyadic-cell contract while deriving an ancestor midpoint.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use torrust_mudlark::{GraphOwner, SplitThreshold, CreationDepth, AddressableCapacity, NodeBudget};
-    /// use torrust_mudlark::{CheckedConfig, GvGraph};
-    /// let graph = GraphOwner::<u8, u64, 8>::from_checked(CheckedConfig::<u8, u64, 8>::new(SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None).unwrap());
-    /// let image = graph.ready().unwrap().extract();
-    /// assert!(image.assess_validity().require_valid().is_ok());
-    /// ```
+    /// Validate stored image geometry before numerical assessment.
     fn validate_entries(&self) -> Result<Vec<ImageEntry<C, V>>, GeometryError> {
         self.validate_image_header()?;
 
@@ -930,8 +978,34 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
         Ok(())
     }
 
-    /// Assess the stored image without treating an unavailable numerical
-    /// comparison as proof of corruption or as a conservation certificate.
+    /// Assess the complete stored image's geometry and numerical relations.
+    ///
+    /// Invalid geometry, a refused required subtraction, and a disproved
+    /// numerical relation return [`ImageValidation::Invalid`]. An unavailable
+    /// diagnostic fold yields [`ImageValidation::Indeterminate`], not proof of
+    /// corruption. Exact-addition carriers check local transition relations;
+    /// complete exact images also check total conservation. Assessment sorts
+    /// all stored entries and takes O(E log E) for E records at the fixed
+    /// supported coordinate widths, even when a later reconstruction
+    /// requests a shallow cutoff. IEEE float subtraction, including infinity
+    /// and NaN results, remains representable and is not by itself invalid.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a custom `Coordinate` violates the validated dyadic
+    /// cell contract while deriving an ancestor midpoint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use torrust_mudlark::{CheckedConfig, CreationDepth, GraphOwner, SplitThreshold};
+    /// let config = CheckedConfig::<u8, u64, 8>::new(
+    ///     SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None
+    /// ).unwrap();
+    /// let graph = GraphOwner::<u8, u64, 8>::from_checked(config);
+    /// let image = graph.ready().unwrap().extract();
+    /// assert!(image.assess_validity().require_valid().is_ok());
+    /// ```
     #[must_use]
     pub fn assess_validity(&self) -> ImageValidation {
         self.assess_validity_internal(None)
@@ -946,11 +1020,14 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
         self.assess_exact_relations(&entries, &mut report);
         if self.v_depth_limit.is_none() {
             if crate::traits::exact_addition_declared::<V>() || exact_reconstruction::<V>() {
-                let outcome = match self.try_visible_energy() {
-                    Err(error) => ConsistencyOutcome::Indeterminate(format!("C16: visible fold unavailable: {error}")),
-                    Ok(visible) if visible == self.root_total => ConsistencyOutcome::Equal,
-                    Ok(_) => ConsistencyOutcome::Mismatch,
-                };
+                let values = self.layers.iter().flat_map(|layer| {
+                    layer
+                        .transitions
+                        .iter()
+                        .map(|entry| entry.baseline)
+                        .chain(layer.terminals.iter().map(|entry| entry.intensity))
+                });
+                let outcome = assessed_sum(values, self.root_total, true);
                 report.assessments.push(ConsistencyFinding {
                     site: "C16",
                     context: format!("visible image against root_total={:?}", self.root_total),
@@ -996,7 +1073,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
         if nonnegative {
             assess_native_relation(
                 "C17",
-                "root total is nonnegative".to_string(),
+                || "root total is nonnegative".to_string(),
                 Some(V::zero()),
                 self.root_total,
                 false,
@@ -1012,7 +1089,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                 ] {
                     assess_native_relation(
                         "C17",
-                        format!("{name} at {:?}", entry.start),
+                        || format!("{name} at {:?}", entry.start),
                         Some(V::zero()),
                         value,
                         false,
@@ -1022,10 +1099,10 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
             }
             let Some(baseline) = entry.baseline else { continue };
             let children_total = entry.children_total.expect("transition has child aggregate");
-            assess_native_relation(
+            assess_sum_relation(
                 "C17",
-                format!("transition total at {:?}", entry.start),
-                baseline.checked_add(children_total),
+                || format!("transition total at {:?}", entry.start),
+                [baseline, children_total].into_iter(),
                 entry.total,
                 true,
                 report,
@@ -1033,14 +1110,11 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
             let midpoint = C::midpoint(entry.start, entry.depth, self.domain_bits).expect("transition has children");
             let left = find_image_entry(entries, entry.depth + 1, entry.start);
             let right = find_image_entry(entries, entry.depth + 1, midpoint);
-            if nonnegative && (left.is_some() || right.is_some()) {
-                let immediate = [left, right]
-                    .into_iter()
-                    .flatten()
-                    .try_fold(V::zero(), |sum, child| sum.checked_add(child.total));
-                assess_native_relation(
+            if (left.is_some() && right.is_some()) || (nonnegative && (left.is_some() || right.is_some())) {
+                let immediate = [left, right].into_iter().flatten().map(|child| child.total);
+                assess_sum_relation(
                     "C17",
-                    format!("immediate child fold at {:?}", entry.start),
+                    || format!("immediate child fold at {:?}", entry.start),
                     immediate,
                     children_total,
                     left.is_some() && right.is_some(),
@@ -1048,9 +1122,19 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                 );
             }
         }
-        if !nonnegative || self.v_depth_limit.is_none() {
-            return;
+        if !report.assessments.iter().any(|finding| finding.site == "C17") {
+            report.assessments.push(ConsistencyFinding {
+                site: "C17",
+                context: "represented local relations".to_string(),
+                outcome: ConsistencyOutcome::Equal,
+            });
         }
+        if nonnegative && self.v_depth_limit.is_some() {
+            self.assess_exact_frontiers(entries, report);
+        }
+    }
+
+    fn assess_exact_frontiers(&self, entries: &[ImageEntry<C, V>], report: &mut crate::InvariantReport) {
         // A visible record belongs to its nearest visible ancestor. Each
         // group's records are disjoint frontier cells, including across gaps.
         let mut frontiers: Vec<Vec<(C, V)>> = vec![Vec::new(); entries.len() + 1];
@@ -1068,6 +1152,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
             }
             frontiers[nearest.map_or(0, |index| index + 1)].push((entry.start, entry.total));
         }
+        let mut checked_frontier = false;
         for (index, frontier) in frontiers.iter_mut().enumerate() {
             if frontier.is_empty() {
                 continue;
@@ -1080,15 +1165,22 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
             } else {
                 continue;
             };
-            let sum = frontier.iter().try_fold(V::zero(), |sum, (_, value)| sum.checked_add(*value));
-            assess_native_relation(
+            checked_frontier = true;
+            assess_sum_relation(
                 "C18",
-                format!("visible frontier under index {index}"),
-                sum,
+                || format!("visible frontier under index {index}"),
+                frontier.iter().map(|(_, value)| *value),
                 limit,
                 false,
                 report,
             );
+        }
+        if checked_frontier && !report.assessments.iter().any(|finding| finding.site == "C18") {
+            report.assessments.push(ConsistencyFinding {
+                site: "C18",
+                context: "represented frontiers".to_string(),
+                outcome: ConsistencyOutcome::Equal,
+            });
         }
     }
 
@@ -1232,7 +1324,8 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// Panics with a reconstruction error if geometry is invalid, a performed
     /// addition, subtraction or partition is unrepresentable, or a
-    /// nonnegative span has a negative intensity that cannot be certified as rounding noise. A scalar image carries no
+    /// nonnegative span has a negative intensity that cannot be certified as rounding noise,
+    /// or strict acceptance cannot establish a required relation. A scalar image carries no
     /// certificate: a nonnegative float span that rounds negative can panic
     /// here even on an untouched in-memory extraction. Use
     /// [`try_reconstruct`](Self::try_reconstruct) to handle refusal or
@@ -1277,8 +1370,9 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// # Errors
     ///
     /// Returns [`ReconstructionError`] for malformed geometry, unrepresentable
-    /// addition, subtraction or partition, or a negative nonnegative-domain span without a usable
-    /// certificate (or beyond that certificate).
+    /// addition, subtraction or partition, a negative nonnegative-domain span
+    /// without a usable certificate (or beyond that certificate), or an
+    /// indeterminate assessment when strict validity is required.
     pub fn try_reconstruct(
         &self,
         max_layer: usize,
@@ -1726,7 +1820,7 @@ fn unrecorded_span<C: Coordinate, V: Accumulator>(
 /// - **`transitions`**: regions where sub-scale structure was
 ///   confirmed — the index found meaningful spatial variation
 ///   inside. Each carries a `baseline` (pre-subdivision energy)
-///   and `refinement` (energy from finer scales).
+///   and `children_total` (the stored fold of current child sums).
 /// - **`terminals`**: leaf regions with no further subdivision —
 ///   the finest-resolution measurements available.
 ///
@@ -1781,9 +1875,9 @@ pub struct Layer<C: Coordinate, V: Accumulator> {
 /// capture finer detail. The transition node records both the
 /// **baseline** (energy accumulated before subdivision) and the
 /// **total** (baseline + all descendant contributions). The
-/// mathematical difference, `refinement = total - baseline`, measures how much
+/// mathematical difference, `total - baseline`, measures how much
 /// energy the finer scales contributed. The graph extractor folds actual child
-/// sums for this field, so rounded scalar bits can differ from subtraction.
+/// sums for `children_total`, so rounded scalar bits can differ from subtraction.
 ///
 /// During [`Pewei::reconstruct()`], the baseline is pro-rated as
 /// uniform background across the region while children layer
@@ -1795,7 +1889,7 @@ pub struct Layer<C: Coordinate, V: Accumulator> {
 ///
 /// *Analogy: a **crystal-aggregate boundary** — the edge within the
 /// emulsion where macro-density (`baseline`) gives way to resolved
-/// micro-structure (`refinement`).*
+/// micro-structure (`children_total`).*
 ///
 /// # Examples
 ///
@@ -1839,15 +1933,15 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
 }
 
 impl<C: Coordinate, V: Accumulator + Weighable> Transition<C, V> {
-    /// Local signal-to-noise ratio: `refinement / baseline`
+    /// Local signal-to-noise ratio: `children_total / baseline`
     ///
     /// Measures confidence that the sub-scale structure in this
     /// region is meaningful. A high ratio indicates strong spatial
     /// variation relative to the background; a low ratio means the
-    /// refinement is small compared to the pre-subdivision energy.
+    /// child contribution is small compared to the pre-subdivision energy.
     ///
-    /// Returns `None` when baseline is zero (no direct accumulation
-    /// at this node, so the ratio is undefined).
+    /// Returns `None` unless the baseline weight is positive, since the
+    /// ratio has no signal-to-noise meaning at a zero or negative baseline.
     ///
     /// # Examples
     ///
@@ -1868,7 +1962,7 @@ impl<C: Coordinate, V: Accumulator + Weighable> Transition<C, V> {
     #[must_use]
     pub fn snr(&self) -> Option<f64> {
         let b = self.baseline.weight();
-        if b == 0.0 {
+        if !matches!(b.partial_cmp(&0.0), Some(std::cmp::Ordering::Greater)) {
             return None;
         }
         Some(self.children_total.weight() / b)
@@ -1951,7 +2045,7 @@ pub struct Terminal<C: Coordinate, V: Accumulator> {
     pub start: C,
     /// Upper bound of the dyadic range (exclusive).
     pub end: Endpoint<C>,
-    /// Intensity: `g.own` (= `g.sum` for terminals).
+    /// Intensity copied from the terminal's stored `g.sum`.
     pub intensity: V,
     /// G-Tree depth of this node.
     pub depth: u32,
@@ -2022,7 +2116,10 @@ mod tests {
                     .collect(),
             };
             assert!(matches!(image.assess_validity(), ImageValidation::Valid(_)));
-            for acceptance in [ValidationAcceptance::RequireValid, ValidationAcceptance::AcceptValidOrIndeterminate] {
+            for acceptance in [
+                ValidationAcceptance::RequireValid,
+                ValidationAcceptance::AcceptValidOrIndeterminate,
+            ] {
                 assert_eq!(
                     image.try_reconstruct(0, acceptance),
                     Err(ReconstructionError::NegativeWithoutEvidence),

@@ -41,6 +41,7 @@
 //! | [`image_validation_rejects_underfunded_visible_child`] | inconsistent transition energy refused |
 //! | [`image_validation_checks_each_visible_child_from_remainder`] | asymmetric subtraction availability refuses both one-child orientations |
 //! | [`inconsistent_exact_image_total_is_refused`] | exact declared addition rejects a mismatched both-visible total |
+//! | [`complete_exact_image_checks_visible_fold`] | C16 detects missing represented mass despite locally consistent records |
 //! | [`rounded_image_total_has_no_exact_certificate`] | strict reconstruction refuses scalar uncertainty; permissive descent retains arithmetic guards |
 //! | [`image_validation_checks_layer_cutoff_orientation`] | asymmetric subtraction is checked when one sibling lies beyond the requested layer |
 //! | [`non_dyadic_float_energy_validates_and_reconstructs`] | rounded float energy remains valid |
@@ -52,7 +53,7 @@
 //!
 //! | Test | Focus |
 //! |------|-------|
-//! | [`snr_nonzero_baseline`] | SNR = refinement / baseline for nonzero baseline |
+//! | [`snr_nonzero_baseline`] | SNR = child fold / baseline for a positive baseline |
 //! | [`snr_zero_baseline_returns_none`] | `None` when baseline is zero |
 //! | [`snr_float_types`] | SNR computation with `f64` coordinates and energy |
 //!
@@ -71,7 +72,7 @@
 //! | [`pewei_node_count_and_energy`] | counts and energy for a two-layer PEWEI |
 //! | [`visible_energy_f64`] | visible-payload fold with `f64` values, distinct from root total |
 //! | [`checked_detached_addition_refuses_signed_cancellation_image`] | valid geometry can have an unrepresentable performed addition |
-//! | [`unsigned_image_total_refuses_overflow`] | checked image total and convenience panic use the fixed addition error |
+//! | [`unsigned_image_total_refuses_overflow`] | unsigned prefix excess is invalid even when the visible fold overflows |
 //!
 //! ## Serde round-trip
 //!
@@ -256,7 +257,7 @@ fn checked_detached_addition_refuses_signed_cancellation_image() {
 
 #[test]
 fn unsigned_image_total_refuses_overflow() {
-    let image = Pewei::<u8, u8> {
+    let mut image = Pewei::<u8, u8> {
         domain_start: 0,
         domain_end: crate::Endpoint::Value(2),
         domain_bits: 1,
@@ -285,10 +286,9 @@ fn unsigned_image_total_refuses_overflow() {
             ],
         }],
     };
-    let _report = image
-        .assess_validity()
-        .accept_valid_or_indeterminate()
-        .expect("two terminal cells have valid geometry");
+    assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
+    image.root_total = 255;
+    assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
     assert_eq!(
         image.try_visible_energy(),
         Err(crate::ReconstructionError::UnrepresentableAddition)
@@ -648,6 +648,11 @@ fn snr_float_types() {
     };
     let snr = t.snr().expect("baseline is nonzero");
     assert!((snr - 1.5).abs() < f64::EPSILON);
+    let negative = Transition { baseline: -4.0, ..t };
+    assert!(
+        negative.snr().is_none(),
+        "a nonpositive baseline has no signal-to-noise ratio"
+    );
 }
 
 // ── Width ───────────────────────────────────────────────────
@@ -1957,6 +1962,19 @@ fn two_layer_pewei() -> Pewei<u64, u64> {
             },
         ],
     }
+}
+
+#[test]
+fn complete_exact_image_checks_visible_fold() {
+    let mut image = two_layer_pewei();
+    image.layers[1].terminals.pop();
+    let crate::ImageValidation::Invalid(error) = image.assess_validity() else {
+        panic!("a complete exact image must account for its full root total");
+    };
+    assert!(
+        error.to_string().contains("site: \"C16\""),
+        "C16 must reject the missing visible mass"
+    );
 }
 
 /// Three-layer PEWEI used by energy-conservation and partition tests.

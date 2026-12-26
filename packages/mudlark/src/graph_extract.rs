@@ -239,7 +239,8 @@ impl<C: Coordinate, V: Accumulator + Inspectable, const N: u32> GvGraph<C, V, N>
     ///
     /// Returns a reconstruction error if detached geometry or arithmetic is
     /// invalid, evidence is mismatched, a nonnegative residual cannot be
-    /// certified as rounding noise, or the graph has an interrupted commit.
+    /// certified as rounding noise, strict acceptance cannot establish a
+    /// required relation, or the graph has an interrupted commit.
     pub fn try_reconstruct(
         &self,
         max_layer: usize,

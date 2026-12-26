@@ -22,6 +22,7 @@
 //! | Partial frontier | [`partial_frontier_cannot_exceed_header`] | a visible frontier cannot exceed its assigned root total |
 //! | Rounded loading | [`scalar_loader_accepts_numerical_uncertainty`] | a scalar loader accepts indeterminate compatibility without claiming validity |
 //! | Empty declaration | [`complete_empty_image_needs_zero_total`] | exact zero is valid, rounded zero is uncertain, and nonzero is invalid |
+//! | Root copy identity | [`root_copy_identity_distinguishes_signed_zero`] | signed zero must match the root record bitwise |
 //! | Sparse diagnostic fold | [`unrepresentable_visible_fold_is_indeterminate`] | an unavailable layer-order fold is uncertainty, not a mismatch |
 //! | Signed diagnostic fold | [`bounded_signed_visible_fold_is_indeterminate`] | cancelling children can have an unrepresentable layer intermediate |
 
@@ -170,6 +171,12 @@ fn bounded_signed_visible_fold_is_indeterminate() {
             .iter()
             .any(|finding| finding.site == "C16" && matches!(finding.outcome, crate::ConsistencyOutcome::Indeterminate(_)))
     );
+    let mut changed = image;
+    changed.layers[0].transitions[0].children_total = BoundedSigned(5);
+    assert!(
+        matches!(changed.assess_validity(), crate::ImageValidation::Invalid(_)),
+        "signed exact child fold must independently disprove an incorrect children_total"
+    );
 }
 
 #[test]
@@ -306,6 +313,33 @@ fn complete_empty_image_needs_zero_total() {
 }
 
 #[test]
+fn root_copy_identity_distinguishes_signed_zero() {
+    let mut image = Pewei::<u64, f64> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: -0.0,
+        v_depth_limit: None,
+        layers: vec![Layer {
+            transitions: vec![],
+            terminals: vec![Terminal {
+                start: 0,
+                end: Endpoint::Value(2),
+                intensity: 0.0,
+                depth: 0,
+                v_depth: 0,
+            }],
+        }],
+    };
+    assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
+    image.root_total = 0.0;
+    assert!(matches!(image.assess_validity(), crate::ImageValidation::Indeterminate(_)));
+    image.root_total = f64::NAN;
+    assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
+}
+
+#[test]
 fn image_assessment_report_prioritizes_mismatch() {
     use crate::{ConsistencyFinding, ConsistencyOutcome, InvariantReport, ValidationStatus};
 
@@ -330,7 +364,8 @@ fn complete_image_requires_root_record() {
     let mut image = hidden_root_image(2);
     image.layers[1].transitions.clear();
     image.root_total = 102;
-    assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
+    assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(error)
+        if error.to_string() == "complete image has no root record"));
 
     image.v_depth_limit = Some(2);
     assert!(matches!(image.assess_validity(), crate::ImageValidation::Valid(_)));

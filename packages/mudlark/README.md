@@ -160,7 +160,7 @@ assert_eq!(plateaus.len(), 1);  // uniform after the third observation
 assert_eq!(g.ready().unwrap().range_sum(..), 33);        // full domain
 assert_eq!(g.ready().unwrap().range_sum(0u64..4), 20);   // left half only
 
-// Significance-ordered snapshot (PEWEI) — energy is conserved
+// V-depth-ordered snapshot (PEWEI) — the root total is retained
 let pewei = g.ready().unwrap().extract();
 assert_eq!(pewei.root_total, g.ready().unwrap().total_sum());
 ```
@@ -375,7 +375,7 @@ and numerically indeterminate images. Reconstruction requires an explicit
 
 Each additional layer refines the estimate by splitting coarse spans
 into sub-regions with confirmed structure. Truncating earlier produces
-a coarser but valid reconstruction — unresolved regions carry their
+a coarser reconstruction when the chosen acceptance permits it — unresolved regions carry their
 parent's total, uniformly distributed.
 
 For additive-consistent nonnegative integer images with representable totals, expanded background is split into complementary geometric halves; an odd unit goes right. Validation checks both-visible total identity when the carrier declares exact addition. Rounded and undeclared carriers receive checked subtraction without an exact-total certificate. Floating halves remain rounded and use private evidence. Checked image totals, reconstruction additions and extraction child folds refuse unrepresentable performed arithmetic through their documented interfaces.
