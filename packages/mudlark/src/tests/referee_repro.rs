@@ -21,7 +21,7 @@
 //! | Child fold | [`exact_transition_child_fold_is_checked`] | an exact transition's child aggregate agrees with its total and baseline |
 //! | Partial frontier | [`partial_frontier_cannot_exceed_header`] | a visible frontier cannot exceed its assigned root total |
 //! | Rounded loading | [`scalar_loader_accepts_numerical_uncertainty`] | a scalar loader accepts indeterminate compatibility without claiming validity |
-//! | Empty declaration | [`complete_empty_image_needs_zero_total`] | a complete empty image cannot hide a nonzero header |
+//! | Empty declaration | [`complete_empty_image_needs_zero_total`] | exact zero is valid, rounded zero is uncertain, and nonzero is invalid |
 //! | Sparse diagnostic fold | [`unrepresentable_visible_fold_is_indeterminate`] | an unavailable layer-order fold is uncertainty, not a mismatch |
 //! | Signed diagnostic fold | [`bounded_signed_visible_fold_is_indeterminate`] | cancelling children can have an unrepresentable layer intermediate |
 
@@ -290,6 +290,19 @@ fn complete_empty_image_needs_zero_total() {
     assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
     image.v_depth_limit = Some(0);
     assert!(matches!(image.assess_validity(), crate::ImageValidation::Valid(_)));
+
+    let mut rounded = Pewei::<u64, f64> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: 0.0,
+        v_depth_limit: None,
+        layers: vec![],
+    };
+    assert!(matches!(rounded.assess_validity(), crate::ImageValidation::Indeterminate(_)));
+    rounded.root_total = 1.0;
+    assert!(matches!(rounded.assess_validity(), crate::ImageValidation::Invalid(_)));
 }
 
 #[test]

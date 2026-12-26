@@ -1989,16 +1989,16 @@ mod tests {
     //! | Test | Focus |
     //! | --- | --- |
     //! | `detached_hidden_remainder_refuses_unrepresentable_subtraction` | checked hidden-part subtraction reports its error |
-    //! | `bound_regrouping_accepts_complete_image` | a complete rounded image uses retained evidence when layer and G-root folds regroup |
+    //! | `bound_regrouping_accepts_complete_image` | a complete rounded image uses count or radius evidence |
+    //! | `bound_regrouping_rejects_changed_binding_fields` | changing bound root or image fields rejects retained evidence |
 
     use super::{
         BoundLayer, BoundSnapshot, DetachedValue, ImageValidation, Layer, Pewei, ReconstructionError, Terminal, Transition,
     };
-    use crate::traits::consistency::{Tracked, fresh_float_evidence};
+    use crate::traits::consistency::{Tracked, fresh_float_evidence, unavailable_radius};
     use crate::{ConsistencyOutcome, Endpoint, ValidationStatus};
 
-    #[test]
-    fn bound_regrouping_accepts_complete_image() {
+    fn regrouped_bound(count: Option<u64>, radii_available: bool) -> (BoundSnapshot<u64, f64>, Tracked<f64>) {
         let large = 2f64.powi(53);
         let one = Tracked::leaf_for_test(1.0);
         let root_pair = Tracked::leaf_for_test(large).add(one.add(one));
@@ -2044,35 +2044,103 @@ mod tests {
                 },
             ],
         };
-        assert_eq!(image.try_visible_energy(), Ok(large));
-        assert!(matches!(image.assess_validity(), ImageValidation::Indeterminate(_)));
         let mut evidence = fresh_float_evidence();
-        evidence.count = Some(2);
+        evidence.count = count;
+        let root = if radii_available {
+            root_pair
+        } else {
+            root_pair.with_radius_for_test(unavailable_radius::<f64>())
+        };
+        let terminal = if radii_available {
+            one
+        } else {
+            one.with_radius_for_test(unavailable_radius::<f64>())
+        };
         let bound = BoundSnapshot::new(
             image,
             vec![
                 BoundLayer {
-                    transitions: vec![root_pair],
+                    transitions: vec![root],
                     terminals: vec![],
                 },
                 BoundLayer {
                     transitions: vec![],
-                    terminals: vec![one, one],
+                    terminals: vec![terminal, terminal],
                 },
             ],
             Some(evidence),
         )
-        .with_root_pair(root_pair);
-        let ImageValidation::Valid(report) = bound.assess_validity().expect("binding holds") else {
-            panic!("retained evidence should settle the rounded regrouping");
-        };
-        assert_eq!(report.status(), ValidationStatus::Valid);
-        assert!(
-            report
-                .assessments
-                .iter()
-                .any(|finding| finding.site == "C16" && matches!(finding.outcome, ConsistencyOutcome::WithinBound))
-        );
+        .with_root_pair(root);
+        (bound, root_pair)
+    }
+
+    #[test]
+    fn bound_regrouping_accepts_complete_image() {
+        let (bound, _) = regrouped_bound(Some(2), true);
+        assert_eq!(bound.image.try_visible_energy(), Ok(2f64.powi(53)));
+        assert!(matches!(bound.image.assess_validity(), ImageValidation::Indeterminate(_)));
+        for (count, radii_available) in [(Some(2), true), (None, true), (Some(2), false)] {
+            let (bound, _) = regrouped_bound(count, radii_available);
+            let ImageValidation::Valid(report) = bound.assess_validity().expect("binding holds") else {
+                panic!("retained evidence should settle regrouping with count {count:?} and radii {radii_available}");
+            };
+            assert_eq!(report.status(), ValidationStatus::Valid);
+            assert!(
+                report
+                    .assessments
+                    .iter()
+                    .any(|finding| { finding.site == "C16" && matches!(finding.outcome, ConsistencyOutcome::WithinBound) })
+            );
+        }
+        let (unavailable, _) = regrouped_bound(None, false);
+        assert!(matches!(unavailable.assess_validity(), Ok(ImageValidation::Indeterminate(_))));
+    }
+
+    #[test]
+    fn bound_regrouping_rejects_changed_binding_fields() {
+        let large = 2f64.powi(53);
+        let (mut bound, root_pair) = regrouped_bound(Some(2), true);
+        bound.root_pair = Some(root_pair.with_center_for_test(large));
+        assert!(matches!(
+            bound.assess_validity(),
+            Err(ReconstructionError::InvalidEvidenceBinding)
+        ));
+        bound.root_pair = Some(root_pair);
+        bound.image.root_total = large;
+        assert!(matches!(
+            bound.assess_validity(),
+            Err(ReconstructionError::InvalidEvidenceBinding)
+        ));
+        bound.image.root_total = large + 2.0;
+        bound.image.layers[0].transitions[0].baseline = large + 2.0;
+        assert!(matches!(
+            bound.assess_validity(),
+            Err(ReconstructionError::InvalidEvidenceBinding)
+        ));
+        bound.image.layers[0].transitions[0].baseline = large;
+        bound.image.layers[0].transitions[0].children_total = 3.0;
+        assert!(matches!(
+            bound.assess_validity(),
+            Err(ReconstructionError::InvalidEvidenceBinding)
+        ));
+        bound.image.layers[0].transitions[0].children_total = 2.0;
+        bound.image.layers[1].terminals[0].intensity = 2.0;
+        assert!(matches!(
+            bound.assess_validity(),
+            Err(ReconstructionError::InvalidEvidenceBinding)
+        ));
+        bound.image.layers[1].terminals[0].intensity = 1.0;
+        bound.image.layers[0].transitions[0].total = large;
+        assert!(matches!(
+            bound.assess_validity(),
+            Err(ReconstructionError::InvalidEvidenceBinding)
+        ));
+        bound.image.layers[0].transitions[0].total = large + 2.0;
+        bound.image.layers[1].terminals[0].start = 1;
+        assert!(matches!(
+            bound.assess_validity(),
+            Err(ReconstructionError::InvalidEvidenceBinding)
+        ));
     }
 
     #[test]
