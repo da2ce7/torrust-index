@@ -768,7 +768,7 @@ Nothing here states liveness or cost.
 
 ## Chapter 3. Domain
 
-Fix an integer $N \geq 1$. The domain is $[0, 2^N)$, a one-dimensional
+Fix an integer $N \geq 0$. The domain is $[0, 2^N)$, a one-dimensional
 half-open interval. The coordinate type $C$ must be capable of
 representing every value in the domain; that is, $N$ must not exceed the
 representable bit-width of $C$. This is a construction-time constraint:
@@ -792,7 +792,7 @@ only where the V-Tree authorizes spatial refinement.
 The coordinate type $C$ supplies exact dyadic cell identity independently of
 the intensity type. A cell stores its aligned start $l$ and geometric depth
 $d$, with $0 \leq d \leq N$. Its mathematical width is $2^{N-d}$ and its
-exclusive end is derived from that identity. At $d<N$, its midpoint is
+exclusive end is derived from that identity. At $d\lt N$, its midpoint is
 $l+2^{N-d-1}$; at $d=N$ it is final and has no midpoint. Both children have
 depth $d+1$. Geometric depth is distinct from V-Tree BFS depth.
 
@@ -828,7 +828,7 @@ up to $2^N$ is representable at those limits. Floating ends are finite endpoints
 
 #### 3.2.1 The Split Guard and Finality
 
-A split first requires $d<N$. $\text{midpoint}(l,d,N)$ is absent
+A split first requires $d\lt N$. $\text{midpoint}(l,d,N)$ is absent
 at final depth and an exact interior boundary for every valid non-final
 cell. A terminal arena node may still split later when its geometric depth
 is below $N$. The unit-depth ceiling applies to integers and floats alike;
@@ -852,94 +852,33 @@ boundaries and their midpoint are exactly representable. Exact geometry does
 not make floating observation values, fractional range overlaps, pro-rated
 energies or accumulator sums exact.
 
-#### 3.2.4 NaN Rejection
+#### 3.2.4 Coordinate Validation by Interface
 
-Floating-point types admit NaN (Not-a-Number) values. NaN violates
-the total ordering property (§3.1 Property 3): NaN is not less
-than, greater than, or equal to any value, including itself. If a
-NaN coordinate entered the routing logic, every comparison would
-fail, producing undefined routing behaviour.
+NaN has no numerical ordering suitable for routing. The selected interfaces reject it, but not all by the same mechanism. The table assumes ready ownership and library-produced cell/map geometry; value arithmetic can independently refuse or panic.
 
-NaN is rejected at every entry point that accepts a coordinate:
+| Interface | Boundary policy | Invalid or empty input |
+| --- | --- | --- |
+| Observation through the owner | Coordinates below zero route to the leftmost receiver; at or above a finite domain end they route to the rightmost receiver. Infinities follow these rules; either zero sign routes as zero. | NaN coordinate returns a pre-write refusal. A later invalid item in bulk input interrupts an already-started outer commit (§17.4). |
+| Point query `get(x)` | Clamp below zero to zero and above a finite end to that end, then route. The returned cell lies inside the domain even when the routing sentinel does not. Either zero sign routes as zero. | NaN panics. |
+| `range_sum(bounds)` | Convert bounds to half-open endpoints, clip the lower bound against zero and the upper bound against the domain end, then query. Numerical comparisons identify the two zero signs. | NaN panics. Empty, reversed or disjoint clipped ranges return zero. Float excluded-start or included-end bounds panic before clipping. |
+| `select_plateaus(lo,hi)` | Clip only the upper endpoint to the domain end. Find the greatest map key at most `lo` and the greatest key strictly below `hi`; return their enclosing lattice endpoints, not numeric ranks. | NaN or float `AboveMax` panics. Empty/reversed input, absent overlap or a start with no floor key returns `None`. A negative float start, including `-0.0`, has no floor key. |
+| `contour_range`, its energy convenience method and overlap-provider variants | Require the start to be a current plateau key, the end to be a current key or the domain sentinel, and start strictly below end. No snapping or clamping. | Invalid lattice endpoints return `None`, including NaN, negative zero and an inadmissible `AboveMax`. Required arithmetic may separately panic; refusal is not an empty numeric answer. |
 
-- **Observation:** NaN coordinates are rejected before routing
-  (Step 1 of §8.2).
-- **Point query:** NaN coordinates are rejected before routing.
-- **Range query:** NaN bounds are rejected before bound resolution.
+A caller using the returned plateau map directly supplies its own lookup policy; that map does not perform point-query clamping. These interfaces intentionally need not identify the same out-of-domain or signed-zero inputs.
 
-Rejection is immediate and unconditional — a programming error, not
-a domain condition. The rejection mechanism is a hard failure (e.g.,
-panic, assertion, exception), not silent clamping or substitution.
-NaN in a coordinate is never meaningful; silent handling would mask
-bugs.
+#### 3.2.5 Point Clamping and the Upper Sentinel
 
-Infinity ($+\infty$, $-\infty$) does not require special rejection.
-Infinite coordinates participate in ordering normally and are
-handled by domain clamping (§3.2.5).
+The domain is $[0,2^N)$. A representable upper end can act as a routing sentinel: comparisons against every interior midpoint send it rightward, selecting the rightmost receiver without making that end a point of the returned half-open cell. At full unsigned width, `Endpoint::AboveMax` denotes the exclusive boundary beyond `MAX`; it is not a coordinate and is never passed as a point to routing. Every representable unsigned point is then already within the domain.
 
-#### 3.2.5 Domain Clamping
-
-Out-of-domain coordinates — values less than zero or greater than or
-equal to $2^N$ — are clamped to the domain rather than rejected:
-
-- Coordinates below zero are clamped to zero.
-- Coordinates at or above $2^N$ are clamped to $2^N$.
-
-The clamped upper value $2^N$ is technically outside the half-open
-domain $[0, 2^N)$. This is intentional: for integer coordinates,
-clamping to $2^N - 1$ would land within the domain, but for
-floating-point coordinates there is no clean "last value before
-$2^N$" in the open interval. The universal clamping target $2^N$
-handles both type families uniformly. Routing treats the clamped
-value correctly: $x < m$ / else branching sends $x = 2^N$ rightward
-at every level, landing in the rightmost terminal — a well-defined
-and consistent result, identical to routing $2^N - 1$ for integers
-or $\text{nextDown}(2^N)$ for floats.
-
-Clamping is applied at observation and query entry points, before
-routing. For integer coordinates, out-of-domain values are unusual
-(the domain typically spans the type's full range). For
-floating-point coordinates, domain clamping is a practical
-convenience — it allows edge values to be queried without requiring
-the caller to pre-clamp.
+The two IEEE infinities are accepted by point routing and follow the same edge behavior. Range interfaces instead follow their own clipping or lattice rules (§3.2.4).
 
 #### 3.2.6 Range Query Bound Resolution
 
-Range queries accept bounds of three kinds: included, excluded, and
-unbounded. Converting excluded bounds to the half-open form $[a, b)$
-used internally requires a successor operation: an excluded start
-bound $a$ becomes included start $a + 1$; an included end bound $b$
-becomes excluded end $b + 1$.
+For unsigned coordinates, excluded start $a$ and included end $b$ are converted through their successor boundaries. The successor of `MAX` is `AboveMax`, with no integer overflow. Thus an excluded `MAX` start yields an empty range, whereas an included `MAX` end can include the final unit cell. Unbounded bounds mean the domain start/end.
 
-For integer coordinates, the successor is well-defined: $x + 1$.
-For floating-point coordinates, the successor operation is **not
-meaningful** in the dyadic context. A floating-point range query
-with an excluded start or included end cannot be converted to
-half-open form by incrementing. Instead, floating-point range
-queries should use only the bound kinds that do not require a
-successor: included-start and excluded-end (the natural half-open
-form $[a, b)$), or unbounded. If an excluded start or included end
-is supplied with a floating-point coordinate, the operation must
-fail immediately rather than silently produce an incorrect range.
+Float `range_sum` accepts included starts, excluded ends and unbounded bounds; it does not supply an implicit successor for the other two kinds. Every finite binary float is a dyadic rational; a successor need not be an integer boundary of this unit-depth cell hierarchy. A caller may explicitly choose another representable boundary, including `nextUp`, thereby changing the continuous interval and its pro-ration. Such a choice is not exact recovery of strict/inclusive historical point mass.
 
-This is not a limitation of the data structure — it is a property
-of floating-point arithmetic. There is no "next floating-point
-value" that is meaningful as a dyadic boundary; the next
-representable float is not generally a dyadic rational and would
-break the bisection invariants.
-
-> _Implementation note._ Where the caller's intent is genuinely "all
-> values strictly greater than $a$" or "all values up to and
-> including $b$," the IEEE 754 `nextUp` operation can be applied
-> _at the caller's discretion_ before invoking the range query with
-> included-start / excluded-end bounds. This is semantically sound
-> for routing purposes — the G-Tree routes by $x < m$ / else
-> branching, so the exact position of the bound within a contour
-> cell does not affect which cells are visited, only whether a
-> partial-overlap pro-ration at the boundary cell shifts by one ULP.
-> The conversion is the caller's responsibility, not the
-> architecture's: the data structure accepts only $[a, b)$ form and
-> rejects bound kinds that would require an implicit successor.
+Bound resolution precedes clipping and the empty-range test. In particular, even an empty float query using an unsupported bound kind panics. For a finite end, clipping a large upper endpoint does not convert an invalid lower endpoint into a valid plateau key.
 
 #### 3.2.7 Ordered Map Keys
 
@@ -952,14 +891,12 @@ a total order.
 
 The standard approach is the IEEE 754 `totalOrder` predicate, which
 defines a deterministic total order over all floating-point bit
-patterns, including NaN (sorted after $+\infty$), signed zeros
+patterns, including NaNs ordered by sign and payload, signed zeros
 ($-0 < +0$), and subnormals. This comparator is used exclusively
 for map key ordering — it does not affect the spatial semantics of
 coordinates (which use the standard partial order for routing).
 
-Since NaN coordinates are rejected at every entry point (§3.2.4),
-NaN values never appear as map keys in practice. The total-order
-comparator is a structural safeguard, not a runtime concern.
+Library-produced plateau keys are finite cell starts with positive zero at the origin. A caller-supplied key still uses the total order: negative zero sorts before the origin and fails the selector's floor lookup. Lattice validation rejects NaN because it is not a stored key (§3.2.4).
 
 ---
 
@@ -1285,7 +1222,7 @@ G-node whose range contains $x$ (the receiver). Returns the receiver's
 own-accumulation. For terminal nodes, the uncovered range is the full
 interval $[g.l, g.r)$. For semi-internal nodes, it is the uncovered half —
 the sub-interval not shielded by the surviving child. Cost:
-$O(d_{\text{geo}})$, at most $O(N)$.
+$O(1+d_{\text{geo}})$, at most $O(1+N)$.
 
 A complementary plateau-level query (§5.6.7) returns the structural region
 containing $x$ with thatched energy, at cost $O(\log P)$ where $P$ is
@@ -1302,7 +1239,7 @@ own accumulation is pro-rated uniformly within the cell.
 
 ```
 function range_sum(g, a, b) → T:
-    if g = null: return 0
+    if a ≥ b or g = null: return 0
     if b ≤ g.l or g.r ≤ a: return 0
     if a ≤ g.l and g.r ≤ b: return g.sum
     child_sum ← range_sum(g.left, a, b) + range_sum(g.right, a, b)
@@ -1313,17 +1250,13 @@ function range_sum(g, a, b) → T:
     return own_share + child_sum
 ```
 
-Cost: $O(N)$. Null children contribute zero. Fully-contained queries aligned
-with node boundaries are exact. Partial overlaps of own accumulation are
-pro-rated.
+Cost: $O(1+N)$ node visits, apart from carrier arithmetic. Null children contribute zero. A fully contained subtree contributes its stored sum; a query aligned to that child's boundaries can still partially intersect every ancestor's own support.
 
-**Capability requirement.** The `prorate` step — computing
-$g.\text{own} \times \text{overlap}\thinspace /\thinspace (g.r - g.l)$ — requires the
-Range pro-ration capability (§8.8). Without it, only **aligned** range
-queries are supported: queries where $[a, b)$ is a union of node
-boundaries, so every visited node is either fully contained or fully
-excluded. The core ledger type ($\text{zero}, +$) does not guarantee
-pro-ration. Range pro-ration keeps its own contract for every ledger, including integer and signed ledgers. Integer rounding can make shares across a partition fail to sum exactly to $g.\text{own}$. On an exact nonnegative ledger meeting A-I1, a partial range sum uses each share according to A-O3 (§2.9.3), which keeps every designated partial fold bounded without changing the pro-ration operation.
+**Counterexample.** Deposit ten into either half of a root and then split it. Both histories leave root own ten and zero children. The left subtree sum is zero, the uniform query returns five, and the historical left mass is respectively ten or zero. Boundary alignment recovers neither the history nor an addition-only implementation of this query.
+
+**Capability requirement.** Every public `range_sum` call requires pro-ration, even with aligned query bounds. A subtree sum or a fold of a chosen antichain of whole subtrees uses addition alone, but is a different query: it omits own parts of unselected ancestors. Full-domain `range_sum` returns the stored root total. A fully contained subtotal is exact as a stored value, not necessarily an exact historical or unrounded value.
+
+The selected implementation converts geometric extents to binary64 for the overlap ratio, calls the carrier's share operation, and caps a share where A-O3 requires it. Integer rounding can make complementary query shares fail to sum to their own part. Partial-fold additions are checked; an unavailable addition panics without changing the graph. Exact nonnegative bounded-part guarantees require the premises of §2.9.3.
 
 > _Design note (semi-internal pro-ration)._ For a semi-internal node,
 > $g.\text{own}$ conflates two populations with different spatial
@@ -1369,14 +1302,7 @@ that node is the contour's value at $x$.
 > terminal (or null-child semi-internal) nodes that all sit at depth $d$.
 
 **Plateaus, not terminals, are the semantic unit of the G-Tree's output.**
-Within a plateau, all contour cells are at the same depth and interval
-width. Whatever intensity variation exists between them is below the tree's
-discrimination threshold — if it were significant, the tree would have split
-unevenly, introduced a depth change, and broken the plateau in two. The tree
-has already rendered its verdict: "this region is uniform at this
-resolution." Sub-plateau variation across individual terminals is noise the
-tree chose not to model. The boundaries between plateaus are where the tree
-found non-uniformity worth resolving — its learned feature edges.
+Within a plateau, all receivers have the same geometric depth. A terminal at depth $d$ receives over width $2^{N-d}$; a semi-internal at depth $d$ receives over half that width. The second example in §CR.14.10 has both widths at depth one. Equal receiver depth is therefore not equal contour word length, nor a statistical test of uniformity. Plateau boundaries record changes in allocated resolution; sub-plateau variation remains in individual values even when no depth change represents it.
 
 #### 5.6.1 Plateau Basis
 
@@ -1409,8 +1335,7 @@ Three cases govern which nodes serve as basis elements:
   many terminals. When a balanced internal node's children span different
   plateaus, it cannot be a basis element of either.
 
-A fully balanced tree has one plateau whose sole basis element is the
-G-Tree root. $P.\text{sum} = \text{root}.\text{sum}$. The $2^d$ terminals
+A tree with no missing halves and all terminals at one depth has one plateau whose sole basis element is the G-Tree root. $P.\text{sum} = \text{root}.\text{sum}$. The $2^d$ terminals
 do not appear individually — the balanced root subsumes them all.
 
 A plateau can have **multiple** basis elements when contiguous same-depth
@@ -1454,20 +1379,9 @@ design (§5.6.3).
 
 #### 5.6.3 Thatching: Multi-Counting by Design
 
-At semi-internal boundaries, the parent plateau and the child plateau
-overlap in spatial extent. The parent's partial-basis element is the
-semi-internal node, whose `sum` includes the child subtree's energy. The
-child's plateau has its own basis elements with their own `sum`. The overlap
-region is counted in both plateaus.
+A semi-internal basis node's sum contains all own parts in its present-child subtree, which can span several other plateaus. Some of those same parts occur again in those plateaus' energies. Their basis spans overlap; their tiles remain disjoint. This is structural multi-counting, not independent historical mass.
 
-**Every layer of thatch is real energy:**
-
-- **Pre-split energy:** observations that arrived at the parent before the
-  child existed.
-- **Post-split routing:** observations in the uncovered half that route to
-  the parent after the child exists.
-- **Absorbed energy:** if a sibling child was evicted, its `sum` is folded
-  into the parent's `own`.
+**Every layer of thatch is real energy:** its stored parts may come from pre-split observations, observations in a vacated half, or absorbed children. That provenance does not make repeated appearances of one part distinct contributions.
 
 The multi-counting is correct and by design. The ordered map's basis edge
 keys tile the domain — consecutive keys partition $[0, 2^N)$ with no gaps
@@ -1517,9 +1431,9 @@ P-I5.
 
 $$\textbf{P-I1 (Deterministic Tiling).}$$
 
-Let $\sigma\colon [0, 2^N) \to \mathbb{N}$ be the contour depth function
+Let $\sigma\colon [0, 2^N) \to \mathbb{N}$ be the receiver-depth function on the contour (the depth of the materialized receiving node, not the contour-word length)
 and $0 = a_0 < a_1 < \cdots < a_{P-1}$ its step coordinates
-($a_0 = 0$; the contour depth changes at $a_i$ for $i > 0$).
+($a_0 = 0$; the receiver depth changes at $a_i$ for $i > 0$).
 Set $a_P = 2^N$. Then:
 
 $$\text{(i)}\mskip 5mu\mskip 5mu \text{keys}(\text{plateaus}) = \lbrace a_0,\thinspace \ldots,\thinspace a_{P-1}\rbrace$$
@@ -1532,7 +1446,7 @@ with equality in (iii) iff $\text{basis}(P_i)$ contains no semi-internal
 element.
 
 P-I1(i) says the map keys are exactly the contour step coordinates — each
-key marks where the contour depth changes (or the domain origin). Because
+key marks where the receiver depth changes (or the domain origin). Because
 the step set is derived from $\sigma$, the key set is unique.
 
 P-I1(ii) says the contour tiles of a plateau's basis elements partition
@@ -1552,12 +1466,9 @@ $$\textbf{P-I2 (Minimal Deterministic Basis):}\quad \forall\thinspace R \in \tex
 
 The basis is the **minimal** set: no element can be replaced by an ancestor
 that also satisfies condition (1). This is the formalization of §5.6.1
-conditions 1–3. A fully balanced tree of depth $d$ has a single basis
-element — the root — not $2^d$ terminals or $2^{d-1}$ one-level-balanced
-internals.
+conditions 1–3. A tree with all $2^d$ terminal cells at depth $d$ has a single basis element — the root — rather than its terminals or lower internal nodes.
 
-> **Lemma (Non-minimal basis is unsound).** A basis that violates
-> condition (2) undercounts the plateau's energy. Suppose ancestor $A$
+> **Lemma (Non-minimal bases can change energy).** In exact additive arithmetic, replacing the canonical ancestor by descendants omits intermediate own parts. Suppose ancestor $A$
 > satisfies condition (1) for plateau $P$, but the basis contains $A$'s
 > descendants $\lbrace D_1, \ldots, D_k\rbrace$ instead of $A$. By G-I1,
 > $A.\text{sum} = A.\text{own} + \sum_c c.\text{sum}$, expanded
@@ -1571,8 +1482,7 @@ internals.
 > undercounting when the net is positive, overcounting when it is
 > negative. (Under non-negative $T$, every non-zero intermediate `own`
 > is positive, so any single positive intermediate suffices for strict
-> undercounting.) Consolidating to the maximal ancestor is not merely
-> canonical — it is necessary for the plateau sum to be correct.
+> undercounting.) Canonical consolidation includes all intermediate parts; equality in a special zero-part case does not justify omitting them in general.
 
 $$\textbf{P-I3 (Tile Disjointness):}\quad \forall\thinspace P_i \neq P_j,\mskip 5mu \forall\thinspace R \in \text{basis}(P_i),\mskip 5mu \forall\thinspace R' \in \text{basis}(P_j):\mskip 5mu \text{tile}(R) \cap \text{tile}(R') = \emptyset$$
 
@@ -1589,12 +1499,7 @@ thatching, governed by P-I4.
 
 $$\textbf{P-I4 (Thatch — one-hop):}\quad g \in \text{basis}(P),\mskip 5mu g \text{ semi-internal},\mskip 5mu \text{child}(g) \in \text{basis}(P') \implies P' \neq P \mskip 5mu\wedge\mskip 5mu P' \text{ is unique}$$
 
-Every semi-internal basis element $g \in \text{basis}(P)$ thatches the
-plateau that $g$'s direct G-child belongs to. The thatch relationship is
-one-hop: $g$ thatches the plateau of its _immediate_ child node, not all
-transitively contained plateaus. Transitive spatial overlap from nested
-semi-internals is a consequence of stacked one-hop thatches, not a single
-thatch relationship.
+This is a conditional one-hop relation: it applies only if the direct child is itself a basis element. A child spanning several receiver depths need not belong to any basis. For example, $[0,4)$ under the semi-internal $[0,8)$ in §CR.14.10 spans two plateaus and belongs to neither basis. Its parent's sum still includes all descendant own parts. Thus spatial span overlap and own-part multiplicity do not require a chain of direct-child basis memberships. P-I5 follows by counting ancestors, independently of this conditional relation.
 
 $$\textbf{P-I5 (Thatch Depth):}\quad \text{thatch\char95 depth}(x) \leq d_{\text{geo}}(x) + 1$$
 
@@ -1609,7 +1514,7 @@ and there are at most $d_{\text{geo}}(x)$ such ancestors.
 | Configuration                           | Thatch depth             | Bound           |
 | --------------------------------------- | ------------------------ | --------------- |
 | Fully balanced tree                     | 1 everywhere             | $d + 1$         |
-| Single semi-internal at depth 1         | 2 at covered coords      | $1 + 1 = 2$     |
+| One semi-internal ancestor at the coordinate | 2 at covered coordinates | One owning plateau plus one ancestor |
 | Nested semi-internal chain to depth $d$ | $d + 1$ at deepest coord | $d + 1$ (tight) |
 
 #### 5.6.5 Basis Edge and Floor-Key Lookup
@@ -1621,15 +1526,13 @@ $P_i$'s depth. The tile and edge definitions appear in §5.6.2.
 
 **Floor-key lookup.** A plateau query for coordinate $x$:
 $\text{plateaus}.\text{range}(..{=}\text{BasisEdge}(x)).\text{next\char95 back}()$.
-Returns the unique plateau whose tile range contains $x$, in $O(\log P)$.
+For a valid in-domain key, this returns the unique plateau whose tile contains $x$, in $O(\log P)$ on an available map. Raw map lookups do not validate or clamp an out-of-domain coordinate; the interface policies are in §3.2.4.
 
 #### 5.6.6 Structural Complexity
 
 The number of distinct plateaus $P$ is a natural measure of the G-Tree's
 structural complexity. A perfectly uniform tree has $P = 1$; a maximally
-fragmented tree has $P \propto L$ (number of contour cells). All contour
-mutations — refinements and evictions — change $P$ by at most a bounded
-constant (see Lemma 12.2).
+fragmented tree has $P \propto L$ (number of contour cells). Each elementary split, restoration or terminal removal replaces the receiver depth on one interval by a new constant; only its two endpoint adjacencies can change, so $|\Delta P|\leq2$ (the removal case is Lemma 12.2). A whole observation or limit change may contain many such primitives.
 
 The invariant $P \leq L \leq |G|$ always holds, where $L$ is
 the contour cell count and $|G|$ is the total live node count.
@@ -1650,11 +1553,7 @@ $L \leq |G|$. $\square$
 The ordered map is the contour's external interface. The G-Tree
 maintains the contour internally; the ordered map projects it.
 
-The contour is maintained as an $\text{OrderedMap}\langle \text{BasisEdge},\thinspace
-\text{Plateau} \rangle$ mirror of the G-Tree, stored as a field of the
-graph and updated incrementally as the tree mutates — not built on demand.
-Each plateau entry carries the thatched spatial extent (run), contour
-depth, basis set (§5.6.1), and total energy (`sum`).
+The optional maintained mirror is an $\text{OrderedMap}\langle\text{BasisEdge},\thinspace\text{Plateau}\rangle$ updated with the G-tree; without dynamic tracking, a query builds the equivalent map on demand. Each entry carries the thatched spatial extent (run), receiver depth, canonical basis (§5.6.1), and energy. Mirror consistency is required at ready publication, not at every intermediate write.
 
 | Field   | Type           | Description                                                |
 | ------- | -------------- | ---------------------------------------------------------- |
@@ -1664,25 +1563,20 @@ depth, basis set (§5.6.1), and total energy (`sum`).
 | `run`   | interval       | Thatched spatial extent: $[\min R.l, \max R.r)$ over basis |
 
 The basis edge key (§5.6.5) determines the plateau's
-position in the map. The mirror is always consistent with the tree.
+position in the map. A maintained mirror is consistent at ready publication.
 
 - **Point query:** floor-key lookup on BasisEdge, $O(\log P)$. Returns the
   plateau containing the coordinate — a structural summary with thatched
   energy.
 - **Range query:** all plateaus stepping across $[a, b)$, via range lookup.
 - **Iteration:** plateaus in spatial order, left to right.
-- **Length:** $O(1)$ — the plateau count as a structural heartbeat. Rising
-  means the tree is learning new structure; falling means it is forgetting.
+- **Length:** $O(1)$ on an available map — the plateau count as a structural heartbeat. Rising or falling means more or fewer equal-depth runs, not a monotone change in total spatial resolution.
 
-Incremental maintenance: `observe` refolds the affected G ancestors from current stored values (§8.2), then refreshes plateau bases on the changed path. Plateau sums are current at every publication boundary (A-O2). `refine` and `evict` insert or remove $O(1)$ ordered map entries, $O(\log P)$ each.
-Temporal scaling (`decay()`, §14) updates all $O(P)$ plateaus; dominated by the $O(|G|)$ scaling cost itself.
+Incremental maintenance refreshes sums from current G values and repairs the canonical tiling before publication (A-O2). A primitive changes only a bounded number of contour boundaries, but basis membership can change along an ancestor path and among many co-members of an affected plateau. Boundary count alone does not bound the traversal, sorting, consolidation or refolding work. Temporal scaling also refreshes the map's energies.
 
 **The contour governs.** The operations that mutate the G-Tree —
 refinement (§10), restoration (§11.6), and eviction (§12) — are
-contour mutations. A refinement subdivides a contour cell, inserting
-a plateau boundary. A restoration regrows a partially exposed cell,
-dissolving a thatched plateau boundary. An eviction removes a
-contour cell, dissolving a plateau boundary. The V-Tree decides
+contour mutations. Refinement raises local receiver depth; restoration fills a missing half; eviction lowers local resolution. Each can create, move or remove plateau boundaries, depending on neighboring depths. The V-Tree decides
 _which_ contour cells to refine or evict; competitive promotion
 decides which partially exposed cells to restore; the contour is the
 surface where those decisions are executed.
@@ -1690,62 +1584,20 @@ surface where those decisions are executed.
 **Two complementary point queries** exist at different abstraction levels.
 The routing point query (§5.5.1) returns the individual terminal or
 semi-internal receiver with its uncovered range — observation-level truth,
-$O(d_{\text{geo}})$. The ordered map's floor-key returns a plateau with
+$O(1+d_{\text{geo}})$. The ordered map's floor-key returns a plateau with
 thatched energy — structural truth, $O(\log P)$. The first answers "where
 does this observation route?"; the second answers "what structural region
 contains this coordinate?"
 
-**Split maintenance.** When a terminal G-node splits:
+**Split maintenance.** Locate the basis element covering the splitting terminal's region; it may be an ancestor rather than the terminal. Remove that covering element, expose the siblings along the changed path, and retain displaced co-members of the affected plateau for spatial re-placement. Place the split parent at its children's new receiver depth, place the displaced subtrees in edge order, then consolidate eligible ancestors and restore maximal equal-depth runs. Recompute affected keys, spans and sums before publication. Merely removing the terminal from a basis that does not contain it leaves a stale ancestor.
 
-1. Remove the splitting node from its plateau's basis.
-2. Each new child becomes a terminal basis element. If an adjacent plateau
-   exists at the same depth, the child joins it; otherwise a new plateau is
-   created.
-3. The splitting node, now internal, may become a basis element of an
-   existing or new plateau at depth $d+1$ if its subtree is fully balanced.
-4. Recompute affected plateau sums and basis edges.
+**Eviction maintenance.** Remove the evicted terminal's membership if present. Locate the parent's old covering basis element by tile coverage, not span overlap; if it is an ancestor, decompose it along the changed path. Retain the surviving child and displaced siblings/co-members, place the now-exposed parent, and re-place affected elements in spatial order. Restore canonical consolidation and adjacent tiling, including neighboring co-members that a new boundary separates, then refold affected energies. The fully terminal parent may replace descendants that no longer supply a separate row.
 
-Cost: $O(d_{\text{geo}} + \log P)$ — ancestor walk to check balanced-subtree
-membership for basis recalculation ($O(d_{\text{geo}})$, reduced to $O(1)$
-typical by path compression §5.7), plus ordered map insertion ($O(\log P)$).
+**Restoration maintenance.** Remove each restored parent's old partial-basis membership and collect its new child with any displaced surviving-child elements. Place collected elements in edge order, then consolidate the now-balanced ancestors and refold affected plateaus. Several restorations in one mutation share this placement phase. A surviving child's stored sum can stay unchanged while its plateau disappears or gains an ancestor's own part.
 
-**Eviction maintenance.** When an unprotected contour cell is
-evicted (§12.6):
+**Counterexample.** A semi-internal root has own ten and a surviving terminal of own two. Its uncovered-half plateau has root basis and energy twelve, and the child's plateau has energy two. Restoring a zero sibling makes a uniform-depth contour with one plateau, root basis and energy twelve. There is no surviving plateau row of energy two whose value the operation must preserve.
 
-1. Remove the evicted node from its plateau's basis.
-2. The parent's state changes (internal → semi-internal, or semi-internal
-   → fully exposed). Update its basis membership accordingly.
-3. If the parent becomes fully exposed and an adjacent plateau exists at the
-   same depth, merge them.
-4. Walk G-Tree ancestors to recalculate affected plateau sums and basis
-   edges.
-
-Cost: $O(d_{\text{geo}} + \log P)$ — each ancestor may change basis
-membership if a previously balanced subtree became unbalanced. Path
-compression (§5.7) reduces the ancestor walk to $O(1)$ typical by avoiding
-materialized intermediate nodes.
-
-**Restoration maintenance.** When a semi-internal G-node is
-legacy promoted:
-
-1. The restored node was a partial-basis element of some plateau.
-   Remove it from that plateau's basis. If no basis elements remain,
-   remove the plateau.
-2. The new child becomes a terminal basis element — joins an adjacent
-   same-depth plateau or creates a new one.
-3. The restored node is now internal. If its subtree is balanced
-   (both children's contour at the same depth), it becomes a balanced
-   internal basis element. Otherwise it is not a basis element — its
-   `sum` serves as a frozen benchmark outside the plateau projection.
-4. The thatch relationship that the parent plateau held over the
-   surviving child's plateau dissolves — the one-hop link (P-I4) no
-   longer exists. The surviving child's plateau energy is unchanged;
-   only the overlapping reinforcement layer is removed. The
-   reinforcement completed its purpose: both halves are now
-   self-defending.
-5. Recompute affected plateau sums and basis edges.
-
-Cost: $O(d_{\text{geo}} + \log P)$.
+**Cost boundary.** Ordered-map searches and edits cost $O(\log P)$ each. Exposing covered paths, enumerating displaced basis members, checking uniform subtrees, sorting, normalising and folding are additional work. A bound on changed endpoints is not an $O(d_{\mathrm{geo}}+\log P)$ bound on the complete maintenance algorithm, and physical path compression (§5.7) does not make that work constant. A full rebuild is the simpler reference construction; incremental maintenance avoids rebuilding unaffected regions but must produce the same canonical geometry and obey the selected numerical-fold contract.
 
 ---
 
@@ -5846,7 +5698,7 @@ No plateau is partially included. Every constituent plateau's full contour tile 
 - When $s = 0$ and $e = P - 1$: the contour range spans the full domain $[0, 2^N)$.
 - The upper sentinel $a_{e+1} = 2^N$ when $e = P - 1$ (the last plateau).
 
-The contour range inherits the plateau ordered map's indexing. Lookup, validation, and iteration use the same $O(\log P)$ mechanism that addresses individual plateaus.
+The indices label the mathematical order; the public selector returns endpoint keys. A stored ordered map provides predecessor/successor searches in $O(\log P)$, not constant-cost ranks or logarithmic numeric index selection. Iterating $k$ selected plateaus costs $O(\log P+k)$; obtaining an uncached map additionally requires building it.
 
 ---
 
@@ -5859,10 +5711,10 @@ The **basis set** of a contour range $\mathcal{R} = [a_s, a_{e+1})$ is the set o
 The segment-tree decomposition recurses through the G-Tree, selecting nodes by three mechanisms:
 
 - **Fully-contained selection.** A G-node whose entire interval $[R.l, R.r)$ falls within $[a_s, a_{e+1})$ is selected directly. This applies to terminals, internals, and semi-internals alike — the node's internal structure is irrelevant.
-- **Semi-internal early selection.** A semi-internal G-node that is not fully contained, but whose present-child half and absent-child half both overlap the range, is selected directly. This prevents the double-counting that would result from recursing into the present child (selecting descendants) and then also selecting the semi-internal for the absent child (whose `.sum` already includes those descendants). See §CR.8.1 for the algorithm and §CR.8.4 for the correctness argument.
+- **Semi-internal early selection.** A semi-internal G-node that is not fully contained, but whose present-child half and absent-child half both overlap the range, is selected directly. This prevents the double-counting that would result from recursing into the present child (selecting descendants) and then also selecting the semi-internal for an absent right child (whose `.sum` already includes those descendants). An absent left child would already return before right recursion. See §CR.8.1 for the algorithm and §CR.8.4 for the correctness argument.
 - **Boundary selection.** A semi-internal G-node where only the absent child's territory overlaps the range (the present child's territory does not) is selected at the boundary.
 
-The decomposition terminates at each selected node — no descendant of a selected node is separately selected. This is the minimality condition: the basis consists of the highest G-nodes whose selection-relevant territory falls within the span.
+The decomposition terminates at each selected node — no descendant of a selected node is separately selected. This gives an antichain, not a minimum-cardinality cover among all possible whole-node supports. The guarded recursion, rather than that informal optimisation, defines which nodes are selected.
 
 ### §CR.2.2 Coverage
 
@@ -5933,8 +5785,8 @@ More generally, consolidation may select an ancestor even higher than $R$ — an
 
 | Location                                | Thatching | Mechanism                                                                                                 |
 | --------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| At start boundary ($a_s$)               | Present   | Boundary or early-selected semi-internal; surviving-child or present-child territory extends before range |
-| At end boundary ($a_{e+1}$)             | Present   | Boundary or early-selected semi-internal; surviving-child or present-child territory extends past range   |
+| At start boundary ($a_s$)               | Possible   | Boundary or early-selected semi-internal; surviving-child or present-child territory extends before range |
+| At end boundary ($a_{e+1}$)             | Possible   | Boundary or early-selected semi-internal; surviving-child or present-child territory extends past range   |
 | Interior (between constituent plateaus) | Resolved  | Fully-contained selection or early selection subsumes semi-internals into whole-node accounting           |
 
 A contour range cares about thatching at its start and end, in exactly the same way a plateau cares about thatching at its start and end.
@@ -5947,17 +5799,15 @@ The basis of a contour range may be strictly smaller than the union of its const
 
 This consolidation is what resolves interior thatching (§CR.3.3). It is also what makes multi-plateau energy accounting structurally different from summing individual plateau energies — consolidation introduces **ancestor `.own` energy** that no individual plateau captured (§CR.9).
 
-**Extreme case.** If $[a_s, a_{e+1})$ exactly matches some G-node's interval:
+**Extreme case.** If a valid contour range $[a_s, a_{e+1})$ exactly matches some G-node's interval:
 
 $$\mathop{\mathrm{basis}}(\mathcal{R}) = \lbrace R\rbrace, \qquad E(\mathcal{R}) = R.\mathop{\mathrm{sum}}$$
 
 All internal plateau structure is subsumed by a single node.
 
-**Bound.** $|\mathop{\mathrm{basis}}(\mathcal{R})| \leq 2N$ (standard segment-tree decomposition of a dyadic range). In practice, consolidation across plateau boundaries typically yields:
+**Bound.** $|\mathop{\mathrm{basis}}(\mathcal R)|\leq\max(1,2N)$. At depth below $N$, at most two partial boundary paths continue; a fully contained sibling terminates. Early selection can only shorten these paths. At $N=0$ the full-domain root is the single basis element.
 
-$$|\mathop{\mathrm{basis}}(\mathcal{R})| \mskip 5mu\leq\mskip 5mu \sum_{j=s}^{e} |\mathop{\mathrm{basis}}(P_j)|$$
-
-with strict inequality whenever consolidation occurs.
+For valid ranges, each selected node in a narrower range is retained or replaced by an ancestor when the range widens (§CR.9.3). Thus $|\mathop{\mathrm{basis}}(\mathcal R)|\leq\sum_{j=s}^{e}|\mathop{\mathrm{basis}}(P_j)|$: each outer basis element contains at least one of the per-plateau basis elements. Strict inequality holds when several such elements consolidate.
 
 ---
 
@@ -5979,11 +5829,11 @@ The **energy** of a contour range is the sum of its basis elements' sums:
 
 $$\boxed{E(\mathcal{R}) \mskip 5mu=\mskip 5mu \sum_{R \mskip 5mu\in\mskip 5mu \mathop{\mathrm{basis}}(\mathcal{R})} R.\mathop{\mathrm{sum}}}$$
 
-This is the same definition as for a single plateau. One formula at both scales.
+This is the same stored-fold definition as for a single plateau. For algebraic identities, write $x_g=g.\text{own}$ and define $U(\mathcal R)$ as the union of the complete G-subtrees rooted at its basis nodes. Write $W(S)=\sum_{g\in S}x_g$ in exact real arithmetic. The antichain property makes these subtrees disjoint, hence $E(\mathcal R)=W(U(\mathcal R))$ for exact additive sums. For rounded carriers this is the represented-own reference, not necessarily the returned center; the identities below do not assert bitwise equality of differently grouped native folds.
 
 The energy includes boundary thatching at $a_s$ and $a_{e+1}$, because boundary semi-internals' `.sum` values include their out-of-range contributions. This is accepted by definition — the same acceptance that a single plateau makes at its boundaries.
 
-The energy does not double-count interior thatching, because basis consolidation (§CR.4) and the semi-internal early selection (§CR.8.1) have already resolved it. However, consolidation introduces a second effect: **ancestor `.own` energy** — the pre-split accumulation of G-nodes that span multiple plateaus and are selected as basis elements only when the range is wide enough to fully contain them. This energy was invisible to any individual plateau's basis. The interplay between resolved thatching (energy removed) and ancestor `.own` absorption (energy added) governs the relationship between a contour range's energy and the sum of its constituent plateaus' energies (§CR.9).
+For exact additive parts, the energy does not double-count interior thatching, because basis consolidation (§CR.4) and the semi-internal early selection (§CR.8.1) have already resolved it. However, consolidation introduces a second effect: **ancestor `.own` energy** — the pre-split accumulation of G-nodes that span multiple plateaus and are selected as basis elements only when the range is wide enough to fully contain them. Newly counted own parts can also lie strictly below a newly selected ancestor: membership in the union of selected subtrees, not membership in the basis alone, determines the gain. The interplay between removed duplicate parts and newly included parts governs the relationship with the sum of constituent plateau energies (§CR.9).
 
 ---
 
@@ -6016,6 +5866,7 @@ $$\text{start and end boundaries, at most one each}$$
 
 ```
 function contour_range_basis(g_root, a_s, a_{e+1}) → basis:
+    require current lattice endpoints and a_s < a_{e+1}  // CR-I1
     basis ← {}
     decompose(g_root, a_s, a_{e+1}, basis)
     return basis
@@ -6075,7 +5926,7 @@ function decompose(g, start, end, basis):
 
 ### §CR.8.2 Cost
 
-$O(N)$ — standard segment-tree decomposition. At most $2N$ basis elements.
+$O(1+N)$ node visits and at most $\max(1,2N)$ basis elements. A terminal intersecting a valid lattice range is fully contained: its interior has no contour step. It returns before midpoint evaluation, including at final depth and at $N=0$. Arbitrary off-lattice ranges are not inputs to this contour algorithm.
 
 ### §CR.8.3 Energy Query
 
@@ -6085,23 +5936,17 @@ function contour_range_energy(g_root, a_s, a_{e+1}) → energy:
     return sum(R.sum for R in basis)
 ```
 
-$O(N)$ total.
+$O(1+N)$ node visits and basis-fold additions, excluding map construction, selected-plateau counting and numerical-policy costs.
 
 ### §CR.8.4 Correctness of the Semi-Internal Early Selection
 
-**Claim.** The semi-internal early selection guard fires only when necessary and does not alter the result for any case that the original algorithm handled correctly.
+**Selection rule.** When a partial semi-internal overlaps the range in both halves, select it and stop. With a present left child, omitting the guard can recurse left before selecting the parent for the absent right half, double-counting descendants. With a missing left child, the left boundary branch would already select the parent and return before right recursion; the symmetric guard keeps that result. Thus the guard is necessary for the former traversal order, not newly necessary in both orientations.
 
-**When the guard fires.** The guard requires three conditions simultaneously: (1) the node is semi-internal (exactly one child absent); (2) the node is not fully contained (the fully-contained check already returned); (3) both halves overlap the range. Under the original algorithm without the guard, condition (3) would cause the present-child recursion to select descendants, and the absent-child null check to select the node — producing an ancestor–descendant pair that violates CR-I4 and double-counts energy.
+An internal node recurses into present children. A terminal intersecting a valid lattice range has already passed the fully-contained return. A semi-internal with only its absent half overlapping selects itself; with only its present half overlapping it recurses. These cases exhaust valid ranges and preserve the antichain.
 
-**When the guard does not fire.**
+**Single-plateau ranges (CR-I7).** The guard cannot fire for single-plateau ranges. The midpoint of a semi-internal node is always a step coordinate in $\mathcal{E}$ (the receiver depth changes between the present and absent halves). A single-plateau range $[a_j, a_{j+1})$ spans between consecutive step coordinates, so it cannot overlap both halves of a semi-internal whose midpoint lies at a step coordinate between $a_j$ and $a_{j+1}$ — by definition, that midpoint would be $a_j$ or $a_{j+1}$ itself, placing one half entirely outside the range. Therefore, the guard's firing condition is never satisfied, and single-plateau behavior is identical to the original algorithm.
 
-- _Internal nodes (both children present):_ `left_absent ≠ right_absent` is false. The guard is skipped.
-- _Terminal nodes (both children absent):_ Same — the guard is skipped. The original null-check logic handles terminals correctly (at most one selection due to the `return` after each null-check addition).
-- _Semi-internals where only one half overlaps:_ The conjunction `left_overlaps and right_overlaps` is false. The guard is skipped. The original logic handles these correctly: if only the absent half overlaps, the node is selected via boundary selection; if only the present half overlaps, descendants are selected and the absent-half check finds no overlap.
-
-**Single-plateau ranges (CR-I7).** The guard cannot fire for single-plateau ranges. The midpoint of a semi-internal node is always a step coordinate in $\mathcal{E}$ (the contour depth changes between the present and absent halves). A single-plateau range $[a_j, a_{j+1})$ spans between consecutive step coordinates, so it cannot overlap both halves of a semi-internal whose midpoint lies at a step coordinate between $a_j$ and $a_{j+1}$ — by definition, that midpoint would be $a_j$ or $a_{j+1}$ itself, placing one half entirely outside the range. Therefore, the guard's firing condition is never satisfied, and single-plateau behavior is identical to the original algorithm.
-
-> **Lemma (midpoint of a semi-internal is a step coordinate).** Let $g$ be a semi-internal G-node with interval $[l, r)$ and midpoint $m = (l + r) / 2$. Its present child covers one half and its absent child covers the other. On the present-child side, all contour cells are at depth $\geq d_g + 1$ (they are descendants of $g$'s surviving child). On the absent-child side, all contour cells are at depth $d_g$ (they are uncovered cells of $g$ itself, whose absent child was evicted). Therefore the contour depth changes at $m$: the present-child half has depth $\geq d_g + 1$ and the absent-child half has depth $d_g$. By definition (§12.1), a step coordinate is a point where contour depth changes, so $m \in \mathcal{E}$. $\square$
+> **Lemma (midpoint of a semi-internal is a step coordinate).** Let $g$ be a semi-internal G-node with interval $[l, r)$ and midpoint $m = (l + r) / 2$. Its present child covers one half and its absent child covers the other. On the present-child side, all receivers have depth $\geq d_g + 1$ (they are $g$'s present child or its descendants). On the absent-child side, all receivers have depth $d_g$ (the receiver is $g$ itself in its uncovered half). Therefore the receiver depth changes at $m$: the present-child half has depth $\geq d_g + 1$ and the absent-child half has depth $d_g$. By definition (§5.6.4), a step coordinate is a point where receiver depth changes, so $m \in \mathcal{E}$. $\square$
 
 ---
 
@@ -6119,31 +5964,17 @@ The concatenated range contains all plateaus from $P_s$ through $P_e$.
 
 $$|\mathop{\mathrm{basis}}(\mathcal{R}_1 \cdot \mathcal{R}_2)| \mskip 5mu\leq\mskip 5mu |\mathop{\mathrm{basis}}(\mathcal{R}_1)| + |\mathop{\mathrm{basis}}(\mathcal{R}_2)|$$
 
-**Energy under concatenation.** Two effects compete at the join point $a_m$:
+**Exact additive identity.** Put $U_1=U(\mathcal R_1)$, $U_2=U(\mathcal R_2)$ and $U_C=U(\mathcal R_1\cdot\mathcal R_2)$. Nesting (§CR.9.3) gives $U_1\cup U_2\subseteq U_C$. Define
 
-- **Consolidation gain** ($G \geq 0$, under non-negative $g.\text{own}$): G-nodes whose intervals straddle $a_m$ may be selected as basis elements of the concatenation, gaining their `.own` energy that neither sub-range captured. By G-I1, a node's `.sum` equals its `.own` plus children's `.sum` values. When the concatenation selects such a node and the sub-ranges had selected its children (or descendants), the difference is the intermediate `.own` values.
+$$G=W\bigl(U_C\setminus(U_1\cup U_2)\bigr),\qquad T=W(U_1\cap U_2).$$
 
-- **Thatching resolution** ($T \geq 0$, under non-negative $g.\text{own}$): boundary semi-internals at $a_m$ that thatched into the adjacent sub-range have their double-counted energy resolved. The surviving child's `.sum`, counted by the thatching semi-internal's `.sum` in one sub-range and separately by the child's own basis entry in the other sub-range, is now counted only once.
+$$\boxed{E(\mathcal R_1\cdot\mathcal R_2)=E(\mathcal R_1)+E(\mathcal R_2)+G-T.}$$
 
-$$\boxed{E(\mathcal{R}_1 \cdot \mathcal{R}_2) \mskip 5mu=\mskip 5mu E(\mathcal{R}_1) \mskip 5mu+\mskip 5mu E(\mathcal{R}_2) \mskip 5mu+\mskip 5mu G(m) \mskip 5mu-\mskip 5mu T(m)}$$
+**Proof sketch.** Count every own part by its membership in $U_1,U_2,U_C$. Parts in neither smaller set contribute $G$; parts in both were counted twice and lose one copy through $T$. All others occur once. This inclusion-exclusion identity also holds for signed additive parts. For nonnegative parts $G,T\geq0$, but their difference has no fixed sign. They depend on the complete ranges and current tree, not on the join coordinate alone.
 
-The sign of $G - T$ is **indeterminate**: it depends on the relative magnitudes of ancestor `.own` accumulation and boundary thatching at $a_m$. Neither $E(\text{concat}) \leq E(\mathcal{R}_1) + E(\mathcal{R}_2)$ nor $E(\text{concat}) \geq E(\mathcal{R}_1) + E(\mathcal{R}_2)$ holds universally.
+**Missing gain.** On $[0,8)$, take a full root with own ten; its left child $[0,4)$ has own eight and two children, terminal $[0,2)$ with own seven and full $[2,4)$ with zero own and zero terminal children. The right child $[4,8)$ is terminal with zero own. The receiver depths are respectively two, three and one on $[0,2),[2,4),[4,8)$, so every stated endpoint is in $\mathcal E$. The adjacent ranges $[0,2)$ and $[2,8)$ have energies seven and zero; their union has energy twenty-five. Thus $G=18,T=0$: both the root's ten and its left child's eight are newly included, although only the root is selected in the joined basis.
 
-> _Intuition._ Consolidation gain is large when internal G-nodes above the join point have significant pre-split accumulation (large `.own`). Thatching resolution is large when semi-internal nodes at the join point have heavy surviving children. The two effects are structurally independent — a tree can have one without the other, both, or neither at any given boundary.
-
-**Formal definitions of $G$ and $T$.** Let $B_1 = \mathop{\mathrm{basis}}(\mathcal{R}_1)$, $B_2 = \mathop{\mathrm{basis}}(\mathcal{R}_2)$, and $B_C = \mathop{\mathrm{basis}}(\mathcal{R}_1 \cdot \mathcal{R}_2)$.
-
-- **Consolidation gain.** $G(m)$ is the sum of `.own` values at G-nodes whose intervals straddle $a_m$ and are selected by the concatenated decomposition $B_C$ but are not selected by either sub-decomposition $B_1$ or $B_2$:
-
-$$G(m) = \sum_{\substack{g \in B_C \setminus (B_1 \cup B_2) \cr g.\text{interval straddles } a_m}} g.\text{own}$$
-
-  These are ancestors that become fully contained only when the two sub-ranges are joined. Each such $g$ contributes its `.own` because $g.\text{sum}$ replaces the sum of its descendants' `.sum` values (which the sub-decompositions had selected individually), and the difference is $g.\text{own}$ plus any intermediate ancestors' `.own`, accumulated level by level via G-I1.
-
-- **Thatching resolution.** $T(m)$ is the energy that was double-counted at $a_m$ by the two sub-decompositions due to boundary thatching from semi-internal nodes:
-
-$$T(m) = \sum_{\substack{g \in B_1 \cup B_2 \cr g \text{ semi-internal,} \cr g.\text{interval straddles } a_m}} g.\text{surviving\char95 child.sum} \times \mathbb{1}[\text{child also contributes to the other sub-basis}]$$
-
-  Specifically, if a semi-internal $g$ is selected in $B_1$ (or $B_2$) and its surviving child's territory extends past $a_m$ into $\mathcal{R}_2$ (or $\mathcal{R}_1$), then $g.\text{sum}$ includes the child's `.sum`, and the other sub-decomposition independently selects descendants covering that same territory. The thatching resolution $T$ is the sum of such double-counted child `.sum` values. After concatenation, the child is subsumed by $g$ (or by an ancestor of $g$), eliminating the double count.
+**Partial duplication.** In §CR.14.10, $[2,4)$ has energy twelve and $[4,16)$ has energy fifty. Their join has energy fifty, with $G=0,T=12$. Charging the present child's whole sum thirty would subtract parts the first range never counted.
 
 ### §CR.9.2 Splitting
 
@@ -6153,51 +5984,21 @@ $$\mathcal{R} = [a_s, a_m) \cdot [a_m, a_{e+1})$$
 
 Splitting is the inverse of concatenation. Reading the concatenation identity in the opposite direction:
 
-$$E([a_s, a_m)) + E([a_m, a_{e+1})) \mskip 5mu=\mskip 5mu E(\mathcal{R}) \mskip 5mu-\mskip 5mu G(m) \mskip 5mu+\mskip 5mu T(m)$$
+$$E([a_s, a_m)) + E([a_m, a_{e+1})) \mskip 5mu=\mskip 5mu E(\mathcal{R}) \mskip 5mu-\mskip 5mu G \mskip 5mu+\mskip 5mu T$$
 
-Splitting loses consolidation gains (ancestor `.own` energy drops out when the ancestor's interval straddles the split point and no sub-range fully contains it) and creates boundary thatching at $a_m$ (energy that was counted once by consolidation is now counted in both sub-ranges). The sign of $-G + T$ is indeterminate by the same argument.
+Here $G,T$ are computed from the two halves and their union as in §CR.9.1. Splitting drops newly included parts and can count shared parts twice. The sign of $-G+T$ is indeterminate.
 
 ### §CR.9.3 Nesting
 
-For $[a_i, a_k) \subseteq [a_s, a_{e+1})$ with all endpoints in $\mathcal{E}$:
+**Theorem (counted-set nesting).** For current lattice ranges $\mathcal R_I\subseteq\mathcal R_O$, $U(\mathcal R_I)\subseteq U(\mathcal R_O)$. Consequently $E(\mathcal R_I)\leq E(\mathcal R_O)$ for exact additive nonnegative own parts.
 
-> **Theorem (Nesting Monotonicity).** If $g.\text{own} \geq 0$ for every G-node $g$, then:
->
-> $$E([a_i, a_k)) \mskip 5mu\leq\mskip 5mu E([a_s, a_{e+1}))$$
+**Proof.** An inner selected node was either fully contained or selected because its absent half intersects the query (including the early guard). Full containment and absent-half intersection persist upon widening. Therefore the outer traversal selects the same node or stops at an ancestor; it cannot descend past it. Every complete subtree counted inside is thus contained in a counted outer subtree. Antichain selection prevents duplicate own parts within either set. Summing nonnegative parts over the inclusion proves the inequality. $\square$
 
-**Proof.** Let $B_I = \text{basis}([a_i, a_k))$ and $B_O = \text{basis}([a_s, a_{e+1}))$, both computed by the segment-tree decomposition of §CR.8.1.
+The set inclusion is geometric; the numerical inequality needs exact additive nonnegative parts. It is not asserted merely from P1, nor for signed, Absolute or native rounded totals.
 
-Partition $B_I$ into two sets:
+**Counterexample (signed ledger).** On $[0,4)$, let the root have own $-3$, its terminal left child own $2$, and its full right child own zero with two terminal children of own one. There are two plateaus, $[0,2)$ at depth one and $[2,4)$ at depth two. Their energies are both two, while the full-domain energy is one. Thus $E([0,2))=2>1=E([0,4))$.
 
-1. **Shared:** $b \in B_I \cap B_O$. The same node is selected by both decompositions, contributing $b.\text{sum}$ to both energies.
-
-2. **Subsumed:** $b \in B_I \setminus B_O$. Since $b$'s interval overlaps $[a_s, a_{e+1}) \supseteq [a_i, a_k)$, the outer decomposition either selects $b$ (case 1) or selects a proper ancestor $a$ of $b$. In the latter case, define $D(a) = \lbrace b \in B_I : b \text{ is a descendant of } a\rbrace$. By G-I1 and the non-negative `.own` hypothesis, iterating from $a$ down to the $b$'s:
-
-$$a.\text{sum} = a.\text{own} + \sum_{c} c.\text{sum} \geq \sum_{c} c.\text{sum} \geq \cdots \geq \sum_{b \in D(a)} b.\text{sum}$$
-
-Each intermediate node adds a non-negative `.own` at each level. Therefore $a$'s contribution to $E(B_O)$ is at least the sum of its subsumed descendants' contributions to $E(B_I)$.
-
-The critical step: CR-I4 guarantees that no ancestor–descendant pair coexists in either basis. Without CR-I4, the inner basis could contain both a node and its ancestor, making $\sum_{b \in B_I} b.\text{sum}$ exceed $a.\text{sum}$ and breaking the inequality. The semi-internal early selection guard (§CR.8.1) is what makes CR-I4 hold, and therefore what makes this proof valid.
-
-For each $a \in B_O$:
-
-- If $a \in B_I$ (shared): contributes $a.\text{sum}$ to both sides.
-- If $a \notin B_I$ but $D(a) \neq \emptyset$: contributes $a.\text{sum} \geq \sum_{b \in D(a)} b.\text{sum}$.
-- If $D(a) = \emptyset$ (covers territory only outside the inner range): contributes $a.\text{sum} \geq 0$ to the outer side, 0 to the inner side.
-
-Summing: $E(B_O) \geq E(B_I)$. $\square$
-
-**Precondition.** The nesting inequality requires $g.\text{own} \geq 0$ at every G-node, not merely P1 (non-negative importance). Under the **standard configuration** ($T = \mathbb{R}_{\geq 0}$), the condition holds by construction — all observations are non-negative and absorption preserves this. Under the **absolute configuration** ($T = \mathbb{R}$, $I = \mathbb{R}_{\geq 0}$), the ledger type is signed and `g.own` may be negative — the nesting inequality does **not** hold. Under the **signed configuration**, it likewise fails.
-
-> _Counterexample (signed ledger)._ Under $T = \mathbb{R}$:
->
-> ```
-> [0,8) own=-20, sum=10
-> ├── [0,4) terminal, own=15, sum=15
-> └── [4,8) terminal, own=15, sum=15
-> ```
->
-> $E([0,4)) = 15 > 10 = E([0,8))$. Nesting violated.
+**Counterexample (rounded centers).** Let $N=4$ and take a full binary right spine with terminal cells $[0,8),[8,12),[12,14),[14,15),[15,16)$ of respective own values $1,1,2^{53},0,0$; all internal owns are zero. The contour lattice is $\lbrace0,8,12,14,16\rbrace$. Binary64 nearest-even subtree folding gives root center $1+(1+(2^{53}+0))=2^{53}$, while left-folding the guarded basis of $[0,14)$ gives $(1+1)+2^{53}=2^{53}+2$. The inner center exceeds the outer center although the exact counted sets are nested. The arithmetic expressions here denote the stated rounded evaluation order.
 
 ### §CR.9.4 Energy Algebra Summary
 
@@ -6207,7 +6008,7 @@ Summing: $E(B_O) \geq E(B_I)$. $\square$
 | Splitting     | $E(\mathcal{R}_1) + E(\mathcal{R}_2) = E(\mathcal{R}) - G + T$   | Indeterminate (inverse of concatenation)           |
 | Nesting       | $E(\text{inner}) \leq E(\text{outer})$                           | Non-negative (requires non-neg `.own`)             |
 
-The nesting inequality is the sole directional result: widening a contour range can only increase energy. Concatenation and splitting have no universal direction because consolidation gain $G$ (ancestor `.own` energy gained) and thatching resolution $T$ (double-counted energy removed) have independent magnitudes.
+These numerical relations use exact additive parts. Under nonnegativity, widening cannot decrease energy; concatenation and splitting have no universal direction because newly included mass and duplicate mass have independent magnitudes. Native rounded folds can regroup operands, so the set identities alone do not prove equalities or ordering of their stored centers.
 
 ---
 
@@ -6227,13 +6028,11 @@ By construction: the same algorithm applied to the same interval (§CR.8.4 prove
 
 ### §CR.10.3 Mutation Sensitivity
 
-$\mathcal{E}$ changes by $O(1)$ elements per G-Tree mutation (bounded plateau change, Lemma 12.2). A contour range $[a_s, a_{e+1})$ is **invalidated** if $a_s$ or $a_{e+1}$ is removed from $\mathcal{E}$, or if the plateau indices $s$ and $e$ shift due to insertion or deletion of plateaus before them.
+One elementary split, restoration or terminal removal changes receiver depth on one interval; only its endpoint adjacencies change, so the plateau count changes by at most two (§5.6.6; terminal removal is Lemma 12.2). An outer observation or bulk mutation may contain many such primitives. Endpoint membership and basis validity are different: a mutation can change the basis, its sums and plateau indices while leaving both endpoint coordinates in $\mathcal E$. Recompute against the current tree; surviving keys do not validate a cached basis or energy.
 
-Membership in $\mathcal{E}$ is testable in $O(\log P)$ via the plateau ordered map. After a mutation, re-anchoring a contour range to the current lattice requires at most two $O(\log P)$ lookups.
+**Re-anchoring.** Against an available current map, floor/ceiling lookups cost $O(\log P)$. Outward snapping takes the floor of the start and ceiling of the end, preserving the original spatial interval. Inward snapping takes the ceiling of the start and floor of the end; if the new start is at least the new end, the result is empty and no contour range exists. These are caller policies, not implicit behavior of `contour_range`. Numeric indices are snapshot-relative. Rebuilding an uncached map is additional work.
 
-**Eviction and re-anchoring.** When a G-node is evicted, the plateau map changes (Lemma 12.2: $\Delta P \in \lbrace-2, -1, 0, +1, +2\rbrace$), which means $\mathcal{E}$ may lose or gain elements. A cached contour range $[a_s, a_{e+1})$ whose endpoints are no longer in $\mathcal{E}$ must be re-anchored. Operationally, each stale endpoint is snapped to the nearest surviving step coordinate via an $O(\log P)$ predecessor/successor query on the plateau map: $a_s$ snaps outward to $\mathop{\mathrm{pred}}_{\mathcal{E}}(a_s)$ (widening) or inward to $\mathop{\mathrm{succ}}_{\mathcal{E}}(a_s)$ (narrowing), and symmetrically for $a_{e+1}$. The choice depends on the caller's semantics — widening preserves coverage of all originally-selected plateaus, narrowing preserves lattice alignment at the cost of dropping boundary plateaus that merged.
-
-**Temporal scaling (decay).** Scaling a subtree changes its designated folds and can change contour-range energies. Scaling itself preserves G-topology, so its original basis and endpoints remain geometrically meaningful. Associated repair or required budget maintenance can remove nodes and change the plateau lattice before the complete mutation publishes; a cached contour range must then be re-anchored against the resulting lattice. Cached energy is invalid after either value changes or topology changes.
+**Temporal scaling.** Scaling alone preserves topology and therefore the geometric basis but changes values. Associated repair or budget maintenance may change topology and the lattice. Neither unchanged keys nor a uniform scale validates a previously computed energy; obtain the answer from the resulting ready state.
 
 ### §CR.10.4 Cross-Plateau Energy
 
@@ -6247,7 +6046,7 @@ $E_\times$ aggregates the net of consolidation gains and resolved thatching acro
 - $E_\times < 0$ when resolved thatching exceeds gained ancestor energy.
 - $E_\times = 0$ when the two effects cancel, or when there are no interior semi-internals and no spanning ancestors with non-zero `.own`.
 
-The plateau sum cross-check (§16.3.6) demonstrates $E_\times > 0$: the G-root's `.own` $= 10$ is captured by the full-domain contour range but by no individual plateau.
+The uniform-depth tree of §16.3.6 has one plateau with root basis, so $E_\times=0$. At the intermediate state in §16.4.4 after LR's removal, the two plateau energies are 23 and zero while the root total is 33; then $E_\times=10>0$. Consolidation, rather than root ownership alone, decides whether the root's own value was omitted.
 
 ---
 
@@ -6259,20 +6058,20 @@ An exact or rounded overlap provider keyed to the ledger and selected for the qu
 
 **Multiplicity.** An own value $x_g$ counts in a plateau sum only when that plateau's basis holds an ancestor-or-self of $g$. Each node belongs to at most one basis (§5.6.1), so $x_g$ counts in at most $N + 1$ of the $E(P_j)$ (P-I5).
 
-**Ranges for a real-additive ledger**, meaning one whose values are real numbers aggregated by $+$. Let $A = \sum_g |x_g|$ be the absolute mass. Then
+**Ranges for a real-additive ledger**, meaning one whose values are real numbers aggregated by $+$. Let $A=\sum_g|x_g|$ be the absolute mass. If $m_g$ counts the selected individual plateaus containing part $x_g$ and $b_g\in\lbrace0,1\rbrace$ records its inclusion in the joined range, nesting (§CR.9.3) gives $m_g>0\Rightarrow b_g=1$. Since $m_g\leq N+1$, the cross coefficient satisfies $-N\leq b_g-m_g\leq1$. Therefore
 
-$$\Bigl|\sum_j E(P_j)\Bigr| \leq (N+1)A, \qquad |E_\times| \leq (N+2)A$$
+$$\Bigl|\sum_j E(P_j)\Bigr| \leq (N+1)A, \qquad |E_\times| \leq \max(1,N)A$$
 
 With Nonnegative Order, $A = X$ (the total), and more sharply:
 
-$$0 \leq \sum_j E(P_j) \leq (N+1)X, \qquad -(N+1)X \leq E_\times \leq X$$
+$$0 \leq \sum_j E(P_j) \leq (N+1)X, \qquad -NX \leq E_\times \leq X$$
 
-The sharp form needs nonnegative parts. A full depth-two tree with own value $-1$ at each internal node and $+1$ at each leaf has $X = 1$, but its plateau energy is $4 > (N+1)X = 3$.
+The lower cross-energy bound is attained by a one-child chain of depth N with all mass X at its tip: each of its N+1 plateaus counts X and the full range counts X once. The nonnegative form fails for signed parts. The two-plateau tree in §CR.9.3 has $N=2$, $X=1$ and plateau energy $2+2=4>(N+1)X=3$. A full uniform-depth tree would instead have one plateau with root basis and would not supply this counterexample.
 
 **What an exact carrier must hold.**
 - *A nonnegative real-additive ledger with $R \subseteq [0, M]$, for a real $M$ that need not be representable:* every magnitude up to $(N+1)M$. For an unsigned realisation of width $w$, $w + \lceil \log_2(N+1) \rceil + 1$ signed bits suffice.
 - *$R$ unbounded above:* no finite magnitude suffices.
-- *A signed real-additive ledger whose absolute mass never exceeds a real $A_{\max}$:* every magnitude up to $(N+2)A_{\max}$.
+- *A signed real-additive ledger whose absolute mass never exceeds a real $A_{\max}$:* every magnitude up to $(N+1)A_{\max}$.
 - *Other ledgers:* the type asserting the property vouches for its carrier's range.
 
 A rounded carrier computes the quantities with rounding, as its property states, and carries no range guarantee.
@@ -6290,11 +6089,11 @@ A rounded carrier computes the quantities with rounding, as its property states,
 | **Start thatching**     | Boundary or early-selected semi-internal at $a_s$ whose territory extends before the range                                                                      |
 | **End thatching**       | Boundary or early-selected semi-internal at $a_{e+1}$ whose territory extends past the range                                                                    |
 | **Interior thatching**  | Resolved by fully-contained selection and early selection — does not appear in the contour range                                                                |
-| **Consolidation gain**  | Ancestor `.own` energy gained when consolidation selects nodes spanning interior boundaries                                                                     |
+| **Consolidation gain** | $W(U_C\setminus(U_1\cup U_2))$ — all newly counted own parts, including parts below a newly selected ancestor |
 | **First basis element** | First plateau's first G-node, or ancestor via consolidation                                                                                                     |
 | **Last basis element**  | Last plateau's last G-node, or ancestor via consolidation                                                                                                       |
-| **Basis size**          | $\leq 2N$; typically $\leq \sum_{j=s}^{e} \lvert\mathop{\mathrm{basis}}(P_j)\rvert$ with consolidation                                                             |
-| **Computation cost**    | $O(N)$ — standard segment-tree decomposition                                                                                                                    |
+| **Basis size** | At most $\max(1,2N)$ and at most the sum of the constituent plateau basis sizes |
+| **Computation cost** | Basis traversal $O(1+N)$; public query additionally acquires the map and counts selected plateaus (§CR.12.5) |
 | **Single-plateau case** | Identical by construction, including boundary thatching (early selection does not fire)                                                                         |
 
 ---
@@ -6303,205 +6102,113 @@ A rounded carrier computes the quantities with rounding, as its property states,
 
 ### §CR.12.1 Problem
 
-Given an arbitrary dyadic range $[l, r)$ where $0 \leq l < r \leq 2^N$, identify the contiguous run of plateaus that overlap it. Return their indices so a contour range can be constructed.
+For $0\leq l\lt r\leq2^N$, select the smallest current contour range containing $[l,r)$. Geometric bounds may be arbitrary representable coordinates; they need not be cell boundaries.
 
 ### §CR.12.2 Definition
 
-$$\mathop{\mathrm{select\char95 plateaus}}(l, r) \mskip 5mu=\mskip 5mu (s,\mskip 5mu e+1)$$
-
-where:
-
-- $s$ is the index of the plateau containing $l$: the unique $s$ such that $a_s \leq l < a_{s+1}$
-- $e$ is the index of the plateau containing $r - 1$: the unique $e$ such that $a_e \leq r - 1 < a_{e+1}$
-
-The returned pair $(s, e+1)$ is a half-open plateau index range. The selected plateaus are $P_s, P_{s+1}, \ldots, P_e$ — every plateau that has any overlap with $[l, r)$.
-
-The corresponding contour range is:
-
-$$\mathcal{R} = [a_s,\mskip 5mu a_{e+1})$$
+Let $s=\max\lbrace j:a_j\leq l\rbrace$ and $e=\max\lbrace j:a_j\lt r\rbrace$. The selected plateaus are $P_s,\ldots,P_e$, with enclosing endpoints $(a_s,a_{e+1})$. These indices specify the mathematics; the public selector returns endpoints, not numeric ranks.
 
 ### §CR.12.3 Properties
 
-**Completeness.** Every point in $[l, r)$ belongs to some selected plateau. No plateau overlapping $[l, r)$ is excluded.
-
-**Contiguity.** The selected plateaus form a contiguous run. This is immediate: plateaus tile the domain without gaps, so any range that overlaps $P_s$ and $P_e$ must also overlap every plateau between them.
-
-**Containment.** The contour range's span contains the input range:
-
-$$[l, r) \mskip 5mu\subseteq\mskip 5mu [a_s,\mskip 5mu a_{e+1})$$
-
-with equality if and only if $l$ and $r$ are both in $\mathcal{E}$.
-
-**Widening.** When $l$ and $r$ are not lattice points, the contour range is strictly wider than the input range. The excess at the start is $[a_s, l)$ and at the end is $[r, a_{e+1})$. These are the partial-plateau regions at the boundaries.
-
-**Single-plateau case.** When $l$ and $r - 1$ fall in the same plateau ($s = e$), the result is $(s, s+1)$ — a single-plateau contour range.
+Every plateau meeting $[l,r)$ is selected, and only such plateaus are selected. Thus $[l,r)\subseteq[a_s,a_{e+1})$, with equality exactly when both query endpoints lie in $\mathcal E$. This follows from the strict upper comparison: a plateau starting at $r$ does not overlap the query. The same definition handles integer and floating bounds without subtracting one or taking a floating predecessor.
 
 ### §CR.12.4 Algorithm
 
 ```
-function select_plateaus(l, r) → (s, e_next):
-    // Find plateau containing l
-    s ← plateau_map.floor_index(l)      // largest a_j ≤ l
-
-    // Find plateau containing r - 1
-    e ← plateau_map.floor_index(r - 1)  // largest a_j ≤ r - 1
-
-    return (s, e + 1)
+function select_plateaus(l, r) → optional (start, end):
+    validate NaN and endpoint kind as in §3.2.4
+    r ← min(r, domain_end)
+    if l ≥ r: return None
+    start ← greatest plateau key ≤ l, or return None
+    last ← greatest plateau key < r, or return None
+    end ← next plateau key after last, or domain_end
+    return (start, end)
 ```
 
-> _Note (floating-point coordinates)._ The `floor_index(r - 1)` call uses the predecessor of $r$ to identify the last included plateau. For integer coordinates, $r - 1$ is the last included coordinate — well-defined. For floating-point coordinates, $r - 1$ is not meaningful in the dyadic framework (§3.2.6). Floating-point implementations should use an exclusive-upper-bound variant: `floor_index_strict_less(r)`, returning the largest $a_j$ strictly less than $r$. Since contour range endpoints lie in $\mathcal{E}$ (which consists of G-node boundaries, all dyadic rationals), this is equivalent when $r \in \mathcal{E}$.
+This interface does not clamp the start. In particular, a negative float start or negative zero has no floor key, although point routing would reach the leftmost receiver (§3.2.4).
 
 ### §CR.12.5 Cost
 
-$O(\log P)$ — two lookups in the plateau ordered map.
+With a current ordered map, selection costs $O(\log P)$; enumerating or counting $k$ selected plateaus adds $O(k)$. A map built on demand costs at least its traversal and construction work; the selector does not acquire logarithmic rank/select merely by using an ordered map. The public contour-range result counts selected plateaus even when no overlap provider is selected, so its work with a ready map is $O(1+N+\log P+k)$, apart from carrier arithmetic.
 
 ### §CR.12.6 Composition with Contour Range Construction
 
-The full pipeline from dyadic range to contour range:
-
 ```
-function contour_range_from_dyadic(g_root, l, r) → (basis, s, e_next):
-    (s, e_next) ← select_plateaus(l, r)
-    a_s ← plateau_map.key_at(s)
-    a_e_next ← plateau_map.key_at(e_next)   // or 2^N if e_next = P
-    basis ← contour_range_basis(g_root, a_s, a_e_next)
-    return (basis, s, e_next)
+function contour_range_from_coordinates(g_root, l, r):
+    (start, end) ← select_plateaus(l, r), or return None
+    return contour_range(g_root, start, end)
 ```
 
-$O(\log P + N)$ total: $O(\log P)$ for selection, $O(N)$ for basis computation.
+Selection widens the spatial question. The returned range's uniform energy is evaluated on the widened endpoints, not on the original $[l,r)$. A caller wanting both questions must also call `range_sum(l..r)`.
 
----
-
-## §CR.13 Exact Energy
+## §CR.13 Uniform-Within-Cell Energy
 
 ### §CR.13.1 Problem
 
-Given an arbitrary dyadic range $[l, r)$ where $0 \leq l < r \leq 2^N$, compute the energy spatially attributable to that range — with sub-cell precision, pro-rating G-nodes that straddle the boundaries.
-
-This is the complement of `select_plateaus` (§CR.12). Selection snaps outward to plateau boundaries and uses the basis `.sum` total. Exact energy stays at the requested boundaries and pro-rates.
+For an arbitrary interval $R=[l,r)$, attribute each stored own part uniformly across its full cell. This answers a spatial model, unlike contour energy, which counts selected whole subtrees with thatching.
 
 ### §CR.13.2 Definition
 
-The **exact energy** of a dyadic range $[l, r)$ is the G-Tree's recursive range sum:
+In the exact real-additive model let $x_g=g.\mathrm{own}$ and $J_g=[g.l,g.r)$. Define
 
-$$\mathop{\mathrm{exact\char95 energy}}(l, r) \mskip 5mu=\mskip 5mu \mathop{\mathrm{range\char95 sum}}(G_{\text{root}},\mskip 5mu l,\mskip 5mu r)$$
+$$f_g(R)=\frac{\max(0,\min(g.r,r)-\max(g.l,l))}{g.r-g.l},\qquad Q(R)=\sum_g f_g(R)x_g.$$
 
-where $\mathop{\mathrm{range\char95 sum}}$ (§5.5.2) recurses through the G-Tree, accumulating:
+The recursive `range_sum` of §5.5.2 computes this expression when all shares and sums are exact. Fully contained subtrees contribute their whole sums. With dyadic boundaries each fraction is dyadic, not necessarily a ratio of two powers of two: $3/8$ is an example.
 
-- $R.\mathop{\mathrm{sum}}$ for G-nodes fully contained in $[l, r)$
-- $f_R \cdot R.\mathop{\mathrm{own}}$ for G-nodes straddling a boundary, where $f_R$ is the overlap fraction:
-
-$$f_R \mskip 5mu=\mskip 5mu \frac{\min(R.r,\thinspace r) - \max(R.l,\thinspace l)}{R.r - R.l}$$
-
-Since both G-node boundaries and the query boundaries are dyadic, $f_R$ is always a ratio of powers of two.
+The public field `exact_energy` retains its existing name but holds the uniform-within-cell range answer. That name promises neither exact historical attribution nor unrounded arithmetic. The implemented shares, cap and checked folds follow §5.5.2; they need not equal $Q$ bit for bit.
 
 ### §CR.13.3 Algorithm
 
-```
-function exact_energy(g_root, l, r) → energy:
-    return range_sum(g_root, l, r)
-
-function range_sum(g, l, r) → energy:
-    if g = null or g.r ≤ l or g.l ≥ r:
-        return 0
-
-    // Fully contained
-    if l ≤ g.l and g.r ≤ r:
-        return g.sum
-
-    // Partially overlapping: pro-rate own, recurse into children
-    overlap ← min(g.r, r) - max(g.l, l)
-    width ← g.r - g.l
-    own_contribution ← g.own × (overlap / width)
-
-    child_contribution ← 0
-    if g.left ≠ null:
-        child_contribution += range_sum(g.left, l, r)
-    if g.right ≠ null:
-        child_contribution += range_sum(g.right, l, r)
-
-    return own_contribution + child_contribution
-```
+Use §5.5.2's single range-sum procedure, including its endpoint resolution, share cap and checked additions. There is no separate uncapped arithmetic path for contour results.
 
 ### §CR.13.4 Cost
 
-$O(N)$ — standard segment-tree range query. At most $2N$ fully-contained nodes, at most $2N$ partially-overlapping ancestors on the two boundary paths.
+The traversal visits $O(1+N)$ nodes. There are at most two partial boundary paths, with fully covered sibling subtrees returned at once; a depth-zero root still takes one visit. Arithmetic cost is additional.
 
 ### §CR.13.5 The Uniform-Within-Cell Assumption
 
-The pro-rating $f_R \cdot R.\mathop{\mathrm{own}}$ assumes that a G-node's own-accumulation is uniformly distributed across its interval. This is a deliberate simplification. A G-node's `.own` is the sum of:
-
-- Pre-split observations (deposited before the node's children existed)
-- Absorbed energy (from evicted children)
-- Post-eviction observations (routed to the node after a child was removed)
-
-These components have no reason to be spatially uniform within $[R.l, R.r)$. The pro-rating is the best estimate available without sub-cell structure, but it is an estimate — not a measurement.
-
-The contour range energy (§CR.6) avoids this assumption entirely by never pro-rating. It uses whole `.sum` values from basis elements, accepting thatching rather than estimating sub-cell distributions.
+An own part can combine pre-split observations, absorbed child mass and observations routed to a vacated half. Its original locations are not recoverable from that total. Uniform pro-ration is a model choice, not a best estimator without a loss function and prior. Even an aligned query can need ancestor shares (§5.5.2). Contour energy avoids pro-ration, accepting whole-subtree thatching instead; it is not thereby an exact count for its spatial interval.
 
 ### §CR.13.6 Relationship to Contour Range Energy
 
-When computed, the difference between exact and contour-range energy is a derived quantity under A-O4 (§2.9.3). Its overlap arithmetic uses the named carrier of §CR.10.5; where no such carrier is named, the relation remains mathematical and is not reported as a stored value.
+For a current contour range $R$, let $U=U(R)$ be the set of counted own parts (§CR.6). In exact additive arithmetic define
 
-Contour range energy and exact energy are **not generally ordered.** They differ by two independent effects:
+$$B=\sum_{g\in U}(1-f_g(R))x_g,\qquad A=\sum_{g\notin U}f_g(R)x_g.$$
 
-- **Boundary thatching** ($B \geq 0$, under non-negative $g.\text{own}$): energy from boundary basis elements' `.sum` that covers territory outside $[a_s, a_{e+1})$. Included in contour range energy, excluded from exact energy.
-- **Ancestor pro-ration** ($A \geq 0$, under non-negative $g.\text{own}$): energy from partial-overlap ancestors' `.own` that is pro-rated into $[a_s, a_{e+1})$ by `range_sum`. These ancestors are not basis elements of the contour range (they are not fully contained and were not selected by any selection path), so their `.own` contribution is included in exact energy but excluded from contour range energy.
+$$\boxed{E(R)=Q(R)+B-A.}$$
 
-$$\boxed{E(\mathcal{R}) \mskip 5mu=\mskip 5mu \mathop{\mathrm{exact\char95 energy}}(a_s, a_{e+1}) \mskip 5mu+\mskip 5mu B \mskip 5mu-\mskip 5mu A}$$
+**Proof.** Separate the sum defining $Q$ into $g\in U$ and $g\notin U$; adding $B$ makes each counted coefficient one and subtracting $A$ removes every uncounted coefficient. Membership in $U$, not membership in the basis, is decisive: a descendant of a selected node is already counted even when it is not selected itself.
 
-Both $B \geq 0$ and $A \geq 0$ under non-negative $g.\text{own}$. The sign of $B - A$ is indeterminate.
+For nonnegative parts $B,A\geq0$. The former is uniformly attributed mass outside $R$ from counted subtrees; the latter is the share inside $R$ from uncounted parts. Neither dominates. Signed parts retain the identity but not these signs. Derived numerical differences require the carrier of §CR.10.5; native rounded centers do not acquire this exact identity from their support sets.
 
-**Formal definitions.** Let $\text{basis} = \mathop{\mathrm{basis}}([a_s, a_{e+1}))$.
-
-$$B = \sum_{\substack{R \in \text{basis} \cr R.\text{interval} \not\subseteq [a_s, a_{e+1})}} \mathop{\mathrm{range\char95 sum}}\big(R,\mskip 5mu R.\text{interval} \setminus [a_s, a_{e+1})\big)$$
-
-That is, $B$ sums the energy that each boundary basis element attributes to territory outside the contour range. For a boundary semi-internal whose interval extends past one end of the range, this is the portion of its `.sum` (computed by `range_sum`) that falls in the overhang.
-
-$$A = \sum_{\substack{g \notin \text{basis} \cr g.\text{interval} \cap [a_s, a_{e+1}) \neq \emptyset \cr g.\text{interval} \not\subseteq [a_s, a_{e+1})}} g.\text{own} \times \frac{|g.\text{interval} \cap [a_s, a_{e+1})|}{|g.\text{interval}|}$$
-
-That is, $A$ sums the pro-rated `.own` contributions of non-basis ancestors that partially overlap the range. Each such ancestor $g$ has its `.own` uniformly distributed across its interval (the same assumption underlying `range_sum`), and the fraction overlapping $[a_s, a_{e+1})$ is included in exact energy but absent from contour range energy.
-
-**Special cases:**
-
-| Condition                                              | Relationship                            | Reason               |
-| ------------------------------------------------------ | --------------------------------------- | -------------------- |
-| No boundary thatching and no partial-overlap ancestors | $E(\mathcal{R}) = \text{exact\char95 energy}$ | $B = A = 0$          |
-| Full domain                                            | $E(\mathcal{R}) = \text{exact\char95 energy}$ | No boundaries at all |
-| No boundary thatching, positive partial-overlap `.own` | $E(\mathcal{R}) < \text{exact\char95 energy}$ | $B = 0$, $A > 0$     |
-| Boundary thatching, no partial-overlap ancestors       | $E(\mathcal{R}) > \text{exact\char95 energy}$ | $B > 0$, $A = 0$     |
+| Condition in the exact model | Relation |
+| --- | --- |
+| $B=A$ | $E(R)=Q(R)$ |
+| Full domain | $B=A=0$, so $E(R)=Q(R)$ |
+| $B=0,A>0$ | $E(R)\lt Q(R)$ |
+| $B>0,A=0$ | $E(R)>Q(R)$ |
 
 ### §CR.13.7 When to Use Which
 
-| Situation                   | Use                                     | Reason                                                                                                   |
-| --------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Comparing plateau groups    | $E(\mathcal{R})$ (contour range energy) | Consistent with individual plateau energy; one formula at all scales                                     |
-| Structural decomposition    | $\mathop{\mathrm{basis}}(\mathcal{R})$     | Minimal G-node cover; thatching resolved interior                                                        |
-| Precise spatial attribution | $\mathop{\mathrm{exact\char95 energy}}(l, r)$    | Pro-rates at boundaries; accounts for all ancestor `.own`; sub-cell precision (under uniform assumption) |
-| Arbitrary coordinate query  | $\mathop{\mathrm{exact\char95 energy}}(l, r)$    | Does not require lattice-aligned endpoints                                                               |
-| Total domain energy         | Either (they agree)                     | Full-domain range has no boundaries                                                                      |
-| Upper bound on true energy  | Neither is a universal bound            | Each includes energy the other excludes                                                                  |
+| Question | Answer and limit |
+| --- | --- |
+| Structural energy of a plateau group | $E(R)$; consistent with individual plateau energy, with no universal spatial upper/lower guarantee |
+| Structural decomposition | Guarded basis; minimal under its selection rule, not among arbitrary overlapping supports |
+| Uniform spatial attribution | $Q(R)$ in the exact model, or `range_sum` with its declared arithmetic; arbitrary coordinate endpoints |
+| Total stored domain energy | Both public paths return the stored root total |
+| Historical mass in a proper interval | Neither answer determines it; the root-own counterexample of §5.5.2 applies |
 
 ### §CR.13.8 Composition with Plateau Selection
 
-The full pipeline offering both energy measures:
-
 ```
-function query_range(g_root, l, r) → (s, e_next, basis, E_contour, E_exact):
-    // Plateau-level: snap to lattice, compute basis and contour energy
-    (s, e_next) ← select_plateaus(l, r)
-    a_s ← plateau_map.key_at(s)
-    a_e_next ← plateau_map.key_at(e_next)    // or 2^N if e_next = P
-    basis ← contour_range_basis(g_root, a_s, a_e_next)
-    E_contour ← sum(R.sum for R in basis)
-
-    // Spatial-level: exact energy for the original range
-    E_exact ← exact_energy(g_root, l, r)
-
-    return (s, e_next, basis, E_contour, E_exact)
+function query_range(g_root, l, r):
+    (start, end) ← select_plateaus(l, r), or return None
+    structural ← contour_range(g_root, start, end)
+    original_uniform ← range_sum(g_root, l, r)
+    return (structural, original_uniform)
 ```
 
-$O(\log P + N)$ total. The two energy queries share the same $O(N)$ tree traversal structure and could be fused into a single pass if desired.
+The structural result's `exact_energy` concerns $[start,end)$, while `original_uniform` concerns $[l,r)$. The identity in §CR.13.6 compares energies on the same interval. With an available map and $k$ selected plateaus, public work is $O(1+N+\log P+k)$, plus carrier arithmetic.
 
 ---
 
@@ -6509,7 +6216,7 @@ $O(\log P + N)$ total. The two energy queries share the same $O(N)$ tree travers
 
 ### §CR.14.1 First Example: Setup
 
-Domain $[0, 16)$ ($N = 4$). Standard configuration ($T = \mathbb{R}_{\geq 0}$, all $g.\text{own} \geq 0$). G-Tree state after several observations and one partial eviction:
+Domain $[0, 16)$ ($N = 4$). Standard configuration ($T = \mathbb{R}_{\geq 0}$, all $g.\text{own} \geq 0$). A current G-Tree state, interpreted with exact additive arithmetic:
 
 ```
 [0,16) own=5, sum=50
@@ -6636,7 +6343,7 @@ The gap of 12 is `[0,8).own` = 12. The wider range captures this because `[0,8)`
 
 ### §CR.14.7 Context-Dependent Coverage
 
-The G-node `[0,8)` (semi-internal) appears in the bases of three ranges computed above, with different roles in each:
+The G-node `[0,8)` (semi-internal) has the following roles in the three queries:
 
 | Range          | Selection path                                                    | Coverage of `[0,8)` | Role                                    |
 | -------------- | ----------------------------------------------------------------- | ------------------- | --------------------------------------- |
@@ -6648,9 +6355,9 @@ In $P_0$'s basis, `[0,8)`'s coverage is `[0,4)` — only the uncovered half. In 
 
 ---
 
-### §CR.14.8 Exact Energy vs. Contour Range Energy
+### §CR.14.8 Uniform Energy vs. Contour Range Energy
 
-Exact energy for $[0, 8)$ (§CR.13):
+Uniform energy $Q([0,8))$ (§CR.13):
 
 ```
 range_sum([0,16), 0, 8):
@@ -6662,14 +6369,14 @@ range_sum([0,16), 0, 8):
     Return 2.5 + 32 + 0 = 34.5
 ```
 
-$\text{exact\char95 energy}([0, 8)) = 34.5$. $E(\mathcal{R}) = 32$.
+$Q([0,8)) = 34.5$. $E(\mathcal{R}) = 32$.
 
-$$34.5 > 32 \implies \text{exact\char95 energy} > E(\mathcal{R})$$
+$$34.5 > 32 \implies Q>E(\mathcal R)$$
 
-Decomposition per §CR.13.6: $E = \text{exact} + B - A$.
+Decomposition per §CR.13.6: $E=Q+B-A$.
 
 - $B = 0$: no boundary thatching (the sole basis element `[0,8)` is fully contained — its entire interval is within $[0,8)$).
-- $A = 2.5$: the pro-rated root `.own` ($5 \times 8/16$). The root `[0,16)` is not a basis element; its `.own` contribution appears in exact energy but not in contour range energy.
+- $A=2.5$: the pro-rated root own ($5\times8/16$). The root is outside $U$; every own part below `[0,8)` is already in $U$.
 - Check: $32 = 34.5 + 0 - 2.5$. ✓
 
 ---
@@ -6693,6 +6400,19 @@ Decomposition per §CR.13.6: $E = \text{exact} + B - A$.
 | $[4,8)$         | $[8,16)$        | 33                                    | 33                 | 0   | 0   | Neither       |
 
 The three cases demonstrate all three regimes: gain-dominant, thatch-dominant, and balanced.
+
+**Uniform decomposition for every lattice range.** The same own parts give:
+
+| Range | $E$ | $Q$ | $B$ | $A$ |
+| --- | --- | --- | --- | --- |
+| $[0,4)$ | 32 | 7.25 | 26 | 1.25 |
+| $[4,8)$ | 20 | 27.25 | 0 | 7.25 |
+| $[8,16)$ | 13 | 15.5 | 0 | 2.5 |
+| $[0,8)$ | 32 | 34.5 | 0 | 2.5 |
+| $[4,16)$ | 33 | 42.75 | 0 | 9.75 |
+| $[0,16)$ | 50 | 50 | 0 | 0 |
+
+Each row satisfies $E=Q+B-A$. For example, $B([0,4))=12/2+20=26$ is the portion of the selected left subtree attributed outside the range, while $A([0,4))=5/4=1.25$ is the root share.
 
 ---
 
@@ -6764,7 +6484,7 @@ decompose([0,16), 2, 16):
 
 **Result:** basis $= \lbrace[0,8),\mskip 5mu [8,16)\rbrace$. Energy $= 45 + 5 = 50$.
 
-**Boundary thatching:** `[0,8)` covers `[0,8)` but the range starts at 2. Territory $[0,2)$ is outside the range but included in `[0,8).sum`. This is start-boundary thatching — the same phenomenon as single-plateau thatching, now from early selection instead of boundary selection.
+**Boundary thatching:** the selected node's span is $[0,8)$ and its coverage in this query is $[2,8)$. Its whole sum includes parts uniformly attributable to $[0,2)$ outside the query. This is start-boundary thatching from early selection; the reported coverage does not change the stored own parts counted in $U$.
 
 **Nesting:** $E([2,16)) = 50 \leq 60 = E([0,16))$. ✓
 
@@ -6799,17 +6519,17 @@ The early selection guard prevents this by selecting `[0,8)` at the semi-interna
 
 ---
 
-### §CR.14.13 Contour Range [0, 8) — No Guard Needed
+### §CR.14.13 Off-Lattice Range [0, 8)
 
-$\mathcal{R} = [0, 8)$. `[0,8)` is fully contained ($0 \leq 0$, $8 \leq 8$). The fully-contained check fires before the semi-internal guard is reached. Basis $= \lbrace[0,8)\rbrace$, energy $= 45$. Identical to the original algorithm.
+Here $8\notin\mathcal E$: the last plateau is $[4,16)$. The public `contour_range(0,8)` therefore returns `None`. If the basis procedure is applied directly to this particular interval, the full-containment check selects $[0,8)$ and returns its sum 45 before the guard. This raw decomposition is not a public contour-range result, and does not license arbitrary off-lattice calls to that procedure.
 
----
+The public `range_sum(0..8)` is valid and returns $10\times8/16+45=50$. The five from root own is present even though the query boundaries match a stored child's cell.
 
 ### §CR.14.14 Energy Decomposition (Second Example)
 
-For the contour range $[2, 16)$ with the corrected basis $\lbrace[0,8),\mskip 5mu [8,16)\rbrace$:
+For the contour range $[2, 16)$ with the guarded basis $\lbrace[0,8),\mskip 5mu [8,16)\rbrace$:
 
-Exact energy:
+Uniform energy:
 
 ```
 range_sum([0,16), 2, 16):
@@ -6827,18 +6547,18 @@ range_sum([0,16), 2, 16):
   Return 8.75 + 28.25 + 5 = 42.
 ```
 
-$\text{exact\char95 energy}([2,16)) = 42$. $E(\mathcal{R}) = 50$.
+$Q([2,16)) = 42$. $E(\mathcal{R}) = 50$.
 
 Decomposition per §CR.13.6:
 
-$$E = \text{exact} + B - A$$
+$$E=Q+B-A$$
 
 $B$ = boundary thatching from `[0,8)` covering territory $[0, 2)$ outside the range.
 
 $$B = \text{range\char95 sum}([0,8), 0, 2) = 15 \times \tfrac{2}{8} + \text{range\char95 sum}([0,4), 0, 2)$$
 $$= 3.75 + \bigl(10 \times \tfrac{2}{4} + 8\bigr) = 3.75 + 13 = 16.75$$
 
-$A$ = ancestor pro-ration for `[0,16)` (not in basis, partially overlapping).
+$A$ is the share from `[0,16)`, the sole partially overlapping node outside $U$. The intermediate `[0,4)` is inside $U$ and must not be added again to $A$.
 
 $$A = 10 \times 14/16 = 8.75$$
 
@@ -6848,20 +6568,20 @@ Check: $50 = 42 + 16.75 - 8.75 = 50$. ✓
 
 ### §CR.14.15 Summary of Numerical Results (Second Example)
 
-| Range     | Basis                | $E(\mathcal{R})$ | $\text{exact}$ | $B$   | $A$  | Check         |
-| --------- | -------------------- | ---------------- | -------------- | ----- | ---- | ------------- |
-| $[0, 16)$ | $\lbrace[0,16)\rbrace$         | 60               | 60             | 0     | 0    | 60 = 60 ✓     |
-| $[2, 16)$ | $\lbrace[0,8),\mskip 5mu[8,16)\rbrace$ | 50               | 42             | 16.75 | 8.75 | 50 = 42 + 8 ✓ |
-| $[0, 8)$  | $\lbrace[0,8)\rbrace$          | 45               | 45             | 0     | 0    | 45 = 45 ✓     |
+| Range | Guarded basis | $E$ | $Q$ | $B$ | $A$ | Exact identity |
+| --- | --- | --- | --- | --- | --- | --- |
+| $[0,16)$ | $\lbrace[0,16)\rbrace$ | 60 | 60 | 0 | 0 | $60=60$ |
+| $[0,2)$ | $\lbrace[0,2)\rbrace$ | 8 | 18 | 0 | 10 | $8=18-10$ |
+| $[2,4)$ | $\lbrace[2,4)\rbrace$ | 12 | 22 | 0 | 10 | $12=22-10$ |
+| $[4,16)$ | $\lbrace[0,8),[8,16)\rbrace$ | 50 | 20 | 37.5 | 7.5 | $50=20+37.5-7.5$ |
+| $[2,16)$ | $\lbrace[0,8),[8,16)\rbrace$ | 50 | 42 | 16.75 | 8.75 | $50=42+16.75-8.75$ |
+| $[0,4)$ | $\lbrace[0,4)\rbrace$ | 30 | 40 | 0 | 10 | $30=40-10$ |
 
-The second row demonstrates a case where $B > A$ (boundary thatching exceeds ancestor pro-ration), so $E(\mathcal{R}) > \text{exact\char95 energy}$.
+All endpoints in this table lie in $\mathcal E$. The off-lattice raw decomposition of §CR.14.13 instead gives $45=50+0-5$; the public contour result is absent.
 
-**Nesting verification (second example):**
+**Partial duplication at the join.** For $[2,4)$ and $[4,16)$, $U_1\cap U_2$ is exactly the subtree $[2,4)$ of total twelve. Their union already equals $U([2,16))$, so $G=0$. Thus $12+50+0-12=50$. Subtracting the whole present-child total thirty would be wrong.
 
-| Inner     | Outer     | $E(\text{inner})$ | $E(\text{outer})$ | ✓              |
-| --------- | --------- | ----------------- | ----------------- | -------------- |
-| $[2, 16)$ | $[0, 16)$ | 50                | 60                | $50 \leq 60$ ✓ |
-| $[0, 8)$  | $[0, 16)$ | 45                | 60                | $45 \leq 60$ ✓ |
+**Nesting.** The current lattice intervals satisfy $E([0,2))=8\leq30=E([0,4))\leq60$, and $E([2,4))=12\leq50=E([2,16))\leq60$. These are exact nonnegative examples of counted-set inclusion, not a test on the off-lattice interval $[0,8)$.
 
 # The Progressive Entropic-Wavelet Exposure Image
 
