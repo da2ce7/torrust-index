@@ -1294,13 +1294,20 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
         bounds: Option<(&[BoundLayer<V>], bool)>,
         root_pair: Option<Tracked<V>>,
     ) -> Result<Vec<Span<C, V>>, ReconstructionError> {
+        let background = if bounds.is_some() {
+            DetachedValue::represented_leaf(crate::traits::consistency::RepresentedLeaf::zero())
+        } else {
+            DetachedValue::scalar(V::zero())
+        };
+        let assigned = root_pair.map_or_else(|| DetachedValue::scalar(self.root_total), DetachedValue::stored);
         if self.layers.is_empty() {
-            return Ok(vec![Span {
-                start: self.domain_start,
-                end: self.domain_end,
-                intensity: self.root_total,
-                depth: 0,
-            }]);
+            return Ok(vec![unrecorded_span(
+                (self.domain_start, self.domain_end),
+                0,
+                background,
+                assigned,
+                bounds.is_some_and(|(_, certified)| certified),
+            )?]);
         }
         let max_layer = max_layer.min(self.layers.len() - 1);
         let visible = &self.layers[..=max_layer];
@@ -1317,12 +1324,8 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
             &context,
             (self.domain_start, self.domain_end),
             0,
-            if bounds.is_some() {
-                DetachedValue::represented_leaf(crate::traits::consistency::RepresentedLeaf::zero())
-            } else {
-                DetachedValue::scalar(V::zero())
-            },
-            root_pair.map_or_else(|| DetachedValue::scalar(self.root_total), DetachedValue::stored),
+            background,
+            assigned,
             &mut output,
         )?;
         Ok(output)
@@ -1991,12 +1994,56 @@ mod tests {
     //! | `detached_hidden_remainder_refuses_unrepresentable_subtraction` | checked hidden-part subtraction reports its error |
     //! | `bound_regrouping_accepts_complete_image` | a complete rounded image uses count or radius evidence |
     //! | `bound_regrouping_rejects_changed_binding_fields` | changing bound root or image fields rejects retained evidence |
+    //! | `rootless_negative_header_uses_emission_guard` | empty image layers and a single empty layer apply the same negative-span refusal |
 
     use super::{
         BoundLayer, BoundSnapshot, DetachedValue, ImageValidation, Layer, Pewei, ReconstructionError, Terminal, Transition,
     };
     use crate::traits::consistency::{Tracked, fresh_float_evidence, unavailable_radius};
     use crate::{ConsistencyOutcome, Endpoint, ValidationStatus};
+
+    #[test]
+    fn rootless_negative_header_uses_emission_guard() {
+        use super::ValidationAcceptance;
+
+        for layer_count in [0, 1] {
+            let image = Pewei::<u64, f64> {
+                domain_start: 0,
+                domain_end: Endpoint::Value(2),
+                domain_bits: 1,
+                geometry_version: 2,
+                root_total: -5.0,
+                v_depth_limit: Some(0),
+                layers: (0..layer_count)
+                    .map(|_| Layer {
+                        transitions: vec![],
+                        terminals: vec![],
+                    })
+                    .collect(),
+            };
+            assert!(matches!(image.assess_validity(), ImageValidation::Valid(_)));
+            for acceptance in [ValidationAcceptance::RequireValid, ValidationAcceptance::AcceptValidOrIndeterminate] {
+                assert_eq!(
+                    image.try_reconstruct(0, acceptance),
+                    Err(ReconstructionError::NegativeWithoutEvidence),
+                    "layer count {layer_count}"
+                );
+            }
+            let bound_layers = (0..layer_count)
+                .map(|_| BoundLayer {
+                    transitions: vec![],
+                    terminals: vec![],
+                })
+                .collect();
+            let bound = BoundSnapshot::new(image, bound_layers, Some(fresh_float_evidence()))
+                .with_root_pair(Tracked::leaf_for_test(-5.0));
+            assert_eq!(
+                bound.try_reconstruct(0, ValidationAcceptance::RequireValid),
+                Err(ReconstructionError::NegativeBeyondBound),
+                "bound layer count {layer_count}"
+            );
+        }
+    }
 
     fn regrouped_bound(count: Option<u64>, radii_available: bool) -> (BoundSnapshot<u64, f64>, Tracked<f64>) {
         let large = 2f64.powi(53);
