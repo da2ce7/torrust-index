@@ -64,7 +64,8 @@ pub struct ConsistencyFinding {
 pub struct InvariantReport {
     /// Diagnostic structural or numerical failures. Text may change and is not a format to parse.
     pub violations: Vec<String>,
-    /// Every numerical assessment, including indeterminate ones. An empty
+    /// Numerical failures and uncertainties, plus one success summary per
+    /// assessed site when all its requested relations passed. An empty
     /// violation list alone does not certify every assessed relation.
     pub assessments: Vec<ConsistencyFinding>,
 }

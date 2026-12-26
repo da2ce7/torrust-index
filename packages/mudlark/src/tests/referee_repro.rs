@@ -25,6 +25,7 @@
 //! | Root copy identity | [`root_copy_identity_distinguishes_signed_zero`] | signed zero must match the root record bitwise |
 //! | Sparse diagnostic fold | [`unrepresentable_visible_fold_is_indeterminate`] | an unavailable layer-order fold is uncertainty, not a mismatch |
 //! | Signed diagnostic fold | [`bounded_signed_visible_fold_is_indeterminate`] | cancelling children can have an unrepresentable layer intermediate |
+//! | Empty signed image | [`empty_signed_image_has_no_local_success`] | no C17 success is claimed when no local relation ran |
 
 use crate::pewei::{Layer, Pewei, Terminal, Transition};
 use crate::{Endpoint, GvGraph, Rng};
@@ -113,6 +114,23 @@ impl crate::Accumulator for BoundedSigned {
     fn checked_sub(self, other: Self) -> Option<Self> {
         self.0.checked_sub(other.0).filter(|value| (-8..=8).contains(value)).map(Self)
     }
+}
+
+#[test]
+fn empty_signed_image_has_no_local_success() {
+    let image = Pewei::<u64, BoundedSigned> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: BoundedSigned(0),
+        v_depth_limit: Some(0),
+        layers: vec![],
+    };
+    let crate::ImageValidation::Valid(report) = image.assess_validity() else {
+        panic!("empty signed partial image has no disproved relation");
+    };
+    assert!(!report.assessments.iter().any(|finding| finding.site == "C17"));
 }
 
 #[test]

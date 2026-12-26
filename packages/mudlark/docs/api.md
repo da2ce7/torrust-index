@@ -107,7 +107,7 @@ pub use traits::{Accumulator, AdditionLaw, Attenuatable, BoundedShare, Coordinat
                  Observation, Opaque, Proratable, Rng, RoundedOverlapCarrier,
                  ScalableObservation, SignedF32, SignedF64, SpatialRead, SpatialWrite,
                  TemporalDecay, Unspecified, ValueDomain, Weighable, WeightedSampler};
-pub use invariants::{ConsistencyFinding, ConsistencyOutcome, InvariantReport};
+pub use invariants::{ConsistencyFinding, ConsistencyOutcome};
 
 // #[doc(hidden)] — available but not part of the primary API surface.
 // pub use graph::GNodeChildren;
@@ -811,7 +811,8 @@ failure or an internal reconstructed span depth that cannot fit `u32`;
 `UnrepresentableSubtraction` denotes a checked subtraction that
 cannot be represented; `UnrepresentablePartition` denotes an unavailable
 selected half-partition; `UnrepresentableAddition` denotes a performed
-detached addition that cannot be represented. `NegativeExact`, `NegativeBeyondBound` and
+detached addition that cannot be represented. `IndeterminateValidation`
+refuses strict reconstruction when the assessment cannot establish validity. `NegativeExact`, `NegativeBeyondBound` and
 `NegativeWithoutEvidence` distinguish the three nonnegative-domain
 refusals; `InvalidEvidenceBinding` guards the private graph-backed image
 against a mismatched snapshot. Match with a wildcard arm for future

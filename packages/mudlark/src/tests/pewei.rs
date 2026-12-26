@@ -73,6 +73,8 @@
 //! | [`visible_energy_f64`] | visible-payload fold with `f64` values, distinct from root total |
 //! | [`checked_detached_addition_refuses_signed_cancellation_image`] | valid geometry can have an unrepresentable performed addition |
 //! | [`unsigned_image_total_refuses_overflow`] | unsigned prefix excess is invalid even when the visible fold overflows |
+//! | [`exact_addition_only_prefix_excess_is_invalid`] | declared addition alone disproves a partial frontier before its fold overflows |
+//! | [`hidden_children_transition_total_must_match`] | exact local transition total is checked when its children are hidden |
 //!
 //! ## Serde round-trip
 //!
@@ -1399,6 +1401,69 @@ fn both_visible_image<V: crate::Accumulator>(baseline: V, total: V, left: V, rig
             },
         ],
     }
+}
+
+#[test]
+fn exact_addition_only_prefix_excess_is_invalid() {
+    let image = Pewei::<u8, DeclaredExactInteger> {
+        domain_start: 0,
+        domain_end: crate::Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: DeclaredExactInteger(5),
+        v_depth_limit: Some(0),
+        layers: vec![Layer {
+            transitions: vec![],
+            terminals: vec![
+                Terminal {
+                    start: 0,
+                    end: crate::Endpoint::Value(1),
+                    intensity: DeclaredExactInteger(10),
+                    depth: 1,
+                    v_depth: 0,
+                },
+                Terminal {
+                    start: 1,
+                    end: crate::Endpoint::Value(2),
+                    intensity: DeclaredExactInteger(u64::MAX),
+                    depth: 1,
+                    v_depth: 0,
+                },
+            ],
+        }],
+    };
+    assert!(
+        matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)),
+        "the first represented prefix already exceeds the header"
+    );
+}
+
+#[test]
+fn hidden_children_transition_total_must_match() {
+    let image = Pewei::<u8, u64> {
+        domain_start: 0,
+        domain_end: crate::Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: 20,
+        v_depth_limit: Some(0),
+        layers: vec![Layer {
+            transitions: vec![Transition {
+                start: 0,
+                end: crate::Endpoint::Value(2),
+                baseline: 10,
+                total: 20,
+                children_total: 5,
+                depth: 0,
+                v_depth: 0,
+            }],
+            terminals: vec![],
+        }],
+    };
+    assert!(
+        matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)),
+        "hidden children do not waive the transition-total equality"
+    );
 }
 
 #[test]

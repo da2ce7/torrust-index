@@ -786,23 +786,19 @@ fn assessed_sum<V: Accumulator>(values: impl Iterator<Item = V> + Clone, limit: 
             .all(|value| matches!(value.partial_cmp(&zero), Some(Equal | Greater)));
     let mut prefix = zero;
     for value in values {
-        if prefix_is_lower_bound {
-            match prefix.partial_cmp(&limit) {
+        if prefix_is_lower_bound
+            && crate::traits::exact_difference_declared::<V>()
+            && let Some(allowance) = limit.checked_sub(prefix)
+        {
+            match value.partial_cmp(&allowance) {
                 Some(Greater) => return ConsistencyOutcome::Mismatch,
-                None => return ConsistencyOutcome::Indeterminate("prefix comparison unavailable".to_string()),
+                None => return ConsistencyOutcome::Indeterminate("remaining-allowance comparison unavailable".to_string()),
                 Some(Equal | Less) => {}
-            }
-            if crate::traits::exact_difference_declared::<V>()
-                && let Some(allowance) = limit.checked_sub(prefix)
-            {
-                match value.partial_cmp(&allowance) {
-                    Some(Greater) => return ConsistencyOutcome::Mismatch,
-                    None => return ConsistencyOutcome::Indeterminate("remaining-allowance comparison unavailable".to_string()),
-                    Some(Equal | Less) => {}
-                }
             }
         }
         let Some(next) = prefix.checked_add(value) else {
+            // A refused addition or an unseen later operand is not a disproof
+            // under the declared rule. This image is indeterminate, never valid.
             return ConsistencyOutcome::Indeterminate("checked fold unavailable".to_string());
         };
         prefix = next;
@@ -982,9 +978,12 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     ///
     /// Invalid geometry, a refused required subtraction, and a disproved
     /// numerical relation return [`ImageValidation::Invalid`]. An unavailable
-    /// diagnostic fold yields [`ImageValidation::Indeterminate`], not proof of
-    /// corruption. Exact-addition carriers check local transition relations;
-    /// complete exact images also check total conservation. Assessment sorts
+    /// diagnostic fold yields [`ImageValidation::Indeterminate`] unless another
+    /// check disproves the relation. Declared exact nonnegative carriers check
+    /// represented prefixes before an overflowing fold can hide an excess;
+    /// partial images also check visible frontier bounds. Exact-addition
+    /// carriers check local transition relations; complete exact images also
+    /// check total conservation. Assessment sorts
     /// all stored entries and takes O(E log E) for E records at the fixed
     /// supported coordinate widths, even when a later reconstruction
     /// requests a shallow cutoff. IEEE float subtraction, including infinity
@@ -1070,6 +1069,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
             return;
         }
         let nonnegative = V::DOMAIN == ValueDomain::NonNegative;
+        let mut checked_local_relation = nonnegative;
         if nonnegative {
             assess_native_relation(
                 "C17",
@@ -1098,6 +1098,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                 }
             }
             let Some(baseline) = entry.baseline else { continue };
+            checked_local_relation = true;
             let children_total = entry.children_total.expect("transition has child aggregate");
             assess_sum_relation(
                 "C17",
@@ -1122,7 +1123,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                 );
             }
         }
-        if !report.assessments.iter().any(|finding| finding.site == "C17") {
+        if checked_local_relation && !report.assessments.iter().any(|finding| finding.site == "C17") {
             report.assessments.push(ConsistencyFinding {
                 site: "C17",
                 context: "represented local relations".to_string(),
@@ -1922,7 +1923,7 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
     pub baseline: V,
     /// Total energy: `g.sum` — baseline + all descendant contributions.
     pub total: V,
-    /// Refinement energy. Graph extraction folds the current child sums;
+    /// Folded child energy. Graph extraction folds the current child sums;
     /// rounded bits may differ from `total - baseline`. Stored for convenience
     /// (DC-021-2 Option C).
     pub children_total: V,

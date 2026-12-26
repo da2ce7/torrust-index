@@ -45,6 +45,7 @@ pointer width and integer alignment.
 
 ### Changed
 
+- `Transition::snr()` returns `None` when its baseline is zero, negative or unordered; a ratio requires a positive baseline.
 - `Transition::width()` requires only `Accumulator`; carriers without `Weighable` can read transition geometry.
 - Emit a structured budget event when restoration is refused by the committed ceiling, with the same committed inputs, source, live count, target and outcome as other budget decisions. Maintenance suppression remains a separate decision.
 - Retire a public G-node slot after its final generation is removed, preventing an old handle identity from recurring. Public handle consumers check slot addressability before generation and occupancy; an unknown slot follows the method's non-live-handle result. Internal V slots retain reuse. Checked arena allocation refuses unrepresentable or unavailable capacity before allocator metadata changes with `graph allocation refused: …`; an armed mutation remains interrupted after that panic.

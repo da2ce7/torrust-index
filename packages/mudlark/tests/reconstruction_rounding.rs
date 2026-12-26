@@ -62,6 +62,6 @@ fn rounded_graph_bound_certifies_rootless_and_complete() {
     assert_eq!(image.root_total, 11.0);
     let spans = graph
         .try_reconstruct(0, torrust_mudlark::ValidationAcceptance::RequireValid)
-        .expect("bound root establishes strict validity");
+        .expect("rootless rounded cutoff reconstructs under strict acceptance");
     assert_eq!(spans.iter().map(|span| span.intensity).sum::<f64>(), image.root_total);
 }
