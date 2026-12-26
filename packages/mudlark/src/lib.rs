@@ -54,8 +54,8 @@
 //! primitives (`i8`–`i128`) have no built-in `Accumulator` implementation.
 //!
 //! The **P**rogressive **E**ntropic-**W**avelet **E**xposure **I**mage
-//! ([`Pewei`]) is the extracted significance-ordered snapshot of the
-//! dynamic [`GvGraph`].
+//! ([`Pewei`]) is an extracted snapshot of the dynamic [`GvGraph`], with
+//! layers ordered by V-depth.
 //!
 //! # Three-surface visibility model (ADR-M-032)
 //!

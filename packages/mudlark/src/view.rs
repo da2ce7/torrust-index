@@ -404,15 +404,15 @@ impl<C: Coordinate, V: Accumulator> Node<C, V> {
     /// for (_layer, node) in g.ready().unwrap().layers() {
     ///     if node.is_terminal() {
     ///         // Leaves have no children, so refinement is zero.
-    ///         assert_eq!(node.refinement(), 0);
+    ///         assert_eq!(node.residual_refinement(), 0);
     ///     }
     ///     // For any node: refinement + own == sum.
-    ///     assert_eq!(node.refinement() + node.own, node.sum);
+    ///     assert_eq!(node.residual_refinement() + node.own, node.sum);
     /// }
     /// ```
     #[inline]
     #[must_use]
-    pub fn refinement(&self) -> V {
+    pub fn residual_refinement(&self) -> V {
         V::sub(self.sum, self.own)
     }
 

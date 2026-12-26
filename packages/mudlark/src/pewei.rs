@@ -59,7 +59,7 @@
 //! for layer in &pewei.layers {
 //!     for tr in &layer.transitions {
 //!         // Regions with confirmed sub-structure.
-//!         let _ = (tr.start, tr.end, tr.baseline, tr.refinement);
+//!         let _ = (tr.start, tr.end, tr.baseline, tr.children_total);
 //!     }
 //!     for t in &layer.terminals {
 //!         // Leaf regions — finest-resolution measurements.
@@ -68,13 +68,179 @@
 //! }
 //!
 //! // Reconstruct a signal estimate from all layers.
-//! let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
+//! let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1), torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate);
 //! assert_eq!(spans.first().unwrap().start, 0);
 //! assert_eq!(spans.last().unwrap().end, torrust_mudlark::Endpoint::Value(256));
 //!
 //! // Truncate to layer 0 only for a coarser, more compact view.
-//! let coarse = pewei.reconstruct(0);
+//! let coarse = pewei.reconstruct(0, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate);
 //! assert!(coarse.len() <= spans.len());
+//! ```
+//!
+//! ## Removed validation call patterns
+//!
+//! discarded status:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: usize = std::mem::size_of::<GeometryError>();
+//!     let _ = image.validate().is_ok();
+//! }
+//! ```
+//!
+//! expect:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: usize = std::mem::size_of::<GeometryError>();
+//!     image.validate().expect("valid image");
+//! }
+//! ```
+//!
+//! unwrap:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: usize = std::mem::size_of::<GeometryError>();
+//!     image.validate().unwrap();
+//! }
+//! ```
+//!
+//! bare call:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: usize = std::mem::size_of::<GeometryError>();
+//!     image.validate();
+//! }
+//! ```
+//!
+//! discarded result:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: usize = std::mem::size_of::<GeometryError>();
+//!     let _ = image.validate();
+//! }
+//! ```
+//!
+//! drop:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: usize = std::mem::size_of::<GeometryError>();
+//!     drop(image.validate());
+//! }
+//! ```
+//!
+//! typed result:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: Result<(), GeometryError> = image.validate();
+//! }
+//! ```
+//!
+//! associated function:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: usize = std::mem::size_of::<GeometryError>();
+//!     let _ = Pewei::validate(image);
+//! }
+//! ```
+//!
+//! Question-mark propagation:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) -> Result<(), GeometryError> {
+//!     image.validate()?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! Old reconstruction arities also fail:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::Pewei;
+//! fn old(image: &Pewei<u64, u64>) { let _ = image.reconstruct(0); }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::Pewei;
+//! fn old(image: &Pewei<u64, u64>) { let _ = image.try_reconstruct(0); }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::GvGraph;
+//! fn old(graph: &GvGraph<u64, u64, 8>) { let _ = graph.try_reconstruct(0); }
+//! ```
+//!
+//! An assessment is not a two-outcome result:
+//!
+//! ```compile_fail
+//! use torrust_mudlark::Pewei;
+//! fn old(image: &Pewei<u64, u64>) { let _ = image.assess_validity().is_ok(); }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::Pewei;
+//! fn old(image: &Pewei<u64, u64>) { image.assess_validity().expect("valid"); }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::Pewei;
+//! fn old(image: &Pewei<u64, u64>) { image.assess_validity().unwrap(); }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) -> Result<(), GeometryError> {
+//!     image.assess_validity()?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use torrust_mudlark::{GeometryError, Pewei};
+//! fn old(image: &Pewei<u64, u64>) {
+//!     let _: Result<(), GeometryError> = image.assess_validity();
+//! }
+//! ```
+//!
+//! Explicit acceptance compiles:
+//!
+//! ```
+//! use torrust_mudlark::{GeometryError, ImageValidation, ImageValidationError, Pewei};
+//! fn strict(image: &Pewei<u64, u64>) -> Result<(), ImageValidationError> {
+//!     image.assess_validity().require_valid()?;
+//!     Ok(())
+//! }
+//! fn permissive(image: &Pewei<u64, u64>) -> Result<(), GeometryError> {
+//!     image.assess_validity().accept_valid_or_indeterminate()?;
+//!     Ok(())
+//! }
+//! fn inspect(image: &Pewei<u64, u64>) {
+//!     match image.assess_validity() {
+//!         ImageValidation::Valid(_) | ImageValidation::Indeterminate(_) => {},
+//!         ImageValidation::Invalid(_) => {},
+//!     }
+//! }
+//! fn reconstruct(image: &Pewei<u64, u64>, graph: &torrust_mudlark::GvGraph<u64, u64, 8>) {
+//!     use torrust_mudlark::ValidationAcceptance;
+//!     let _ = image.try_reconstruct(0, ValidationAcceptance::RequireValid);
+//!     let _ = image.reconstruct(0, ValidationAcceptance::AcceptValidOrIndeterminate);
+//!     let _ = graph.try_reconstruct(0, ValidationAcceptance::RequireValid);
+//! }
 //! ```
 //!
 //! ## Reconstruction
@@ -151,6 +317,16 @@ impl std::fmt::Display for ImageValidationError {
 impl std::error::Error for ImageValidationError {}
 
 impl ImageValidation {
+    fn accept(self, acceptance: ValidationAcceptance) -> Result<crate::InvariantReport, ReconstructionError> {
+        match (self, acceptance) {
+            (Self::Valid(report) | Self::Indeterminate(report), ValidationAcceptance::AcceptValidOrIndeterminate)
+            | (Self::Valid(report), ValidationAcceptance::RequireValid) => Ok(report),
+            (Self::Invalid(error), _) => Err(ReconstructionError::InvalidGeometry(error)),
+            (Self::Indeterminate(report), ValidationAcceptance::RequireValid) => {
+                Err(ReconstructionError::IndeterminateValidation(format!("{report:?}")))
+            }
+        }
+    }
     /// Require every requested obligation to have been established.
     ///
     /// # Errors
@@ -310,7 +486,11 @@ impl<C: Coordinate, V: Accumulator> BoundSnapshot<C, V> {
                             end: item.end,
                             depth: item.depth,
                             v_depth: item.v_depth,
-                            bits: [image_bits(item.baseline), image_bits(item.total), image_bits(item.refinement)],
+                            bits: [
+                                image_bits(item.baseline),
+                                image_bits(item.total),
+                                image_bits(item.children_total),
+                            ],
                         })
                         .collect(),
                     terminals: layer
@@ -391,7 +571,11 @@ impl<C: Coordinate, V: Accumulator> BoundSnapshot<C, V> {
                                 && same_endpoint(item.end, key.end)
                                 && item.depth == key.depth
                                 && item.v_depth == key.v_depth
-                                && [image_bits(item.baseline), image_bits(item.total), image_bits(item.refinement)] == key.bits
+                                && [
+                                    image_bits(item.baseline),
+                                    image_bits(item.total),
+                                    image_bits(item.children_total),
+                                ] == key.bits
                                 && same_value(item.total, bound.parts().0)
                         })
                     && layer
@@ -424,11 +608,12 @@ impl<C: Coordinate, V: Accumulator> BoundSnapshot<C, V> {
 }
 
 impl<C: Coordinate, V: Accumulator + Proratable> BoundSnapshot<C, V> {
-    pub(crate) fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError> {
-        let _accepted_report = self
-            .assess_validity()?
-            .accept_valid_or_indeterminate()
-            .map_err(ReconstructionError::InvalidGeometry)?;
+    pub(crate) fn try_reconstruct(
+        &self,
+        max_layer: usize,
+        acceptance: ValidationAcceptance,
+    ) -> Result<Vec<Span<C, V>>, ReconstructionError> {
+        let _accepted_report = self.assess_validity()?.accept(acceptance)?;
         self.image.reconstruct_internal(
             max_layer,
             Some((&self.layers, self.evidence.as_ref().is_some_and(domain_certified::<V>))),
@@ -607,12 +792,8 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
     /// use torrust_mudlark::{CheckedConfig, GvGraph};
     /// let graph = GraphOwner::<u8, u64, 8>::from_checked(CheckedConfig::<u8, u64, 8>::new(SplitThreshold::new(5).unwrap(), CreationDepth::new(3), None, None).unwrap());
     /// let image = graph.ready().unwrap().extract();
-    /// assert!(image.validate().is_ok());
+    /// assert!(image.assess_validity().require_valid().is_ok());
     /// ```
-    pub fn validate(&self) -> Result<(), GeometryError> {
-        self.validate_entries().map(|_| ())
-    }
-
     fn validate_entries(&self) -> Result<Vec<ImageEntry<C, V>>, GeometryError> {
         self.validate_image_header()?;
 
@@ -647,7 +828,7 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                     depth: transition.depth,
                     start: transition.start,
                     baseline: Some(transition.baseline),
-                    children_total: Some(transition.refinement),
+                    children_total: Some(transition.children_total),
                     total: transition.total,
                 });
             }
@@ -745,13 +926,6 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
                     }
                 }
             }
-        }
-        if self.v_depth_limit.is_none()
-            && crate::traits::exact_addition_declared::<V>()
-            && let Ok(visible_total) = self.try_total_energy()
-            && visible_total != self.root_total
-        {
-            return Err(GeometryError::new("complete image visible total differs from root total"));
         }
         Ok(())
     }
@@ -1025,23 +1199,6 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
         }
         Ok(acc)
     }
-
-    #[doc(hidden)]
-    pub fn try_total_energy(&self) -> Result<V, ReconstructionError> {
-        self.try_visible_energy()
-    }
-
-    /// Sum image energy, panicking if the detached fold is not representable.
-    ///
-    /// # Panics
-    ///
-    /// Panics when a transition baseline or terminal intensity cannot be
-    /// added to the accumulated image total.
-    #[must_use]
-    pub fn total_energy(&self) -> V {
-        self.try_total_energy()
-            .unwrap_or_else(|_| panic!("Pewei::total_energy(): unrepresentable detached addition"))
-    }
 }
 
 impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
@@ -1093,7 +1250,7 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// g.observe(42, 10u64).unwrap();
     /// g.observe(200, 5u64).unwrap();
     /// let pewei = g.ready().unwrap().extract();
-    /// let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1));
+    /// let spans = pewei.reconstruct(pewei.layer_count().saturating_sub(1), torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate);
     ///
     /// // Spans partition the full domain with no gaps.
     /// assert_eq!(spans.first().unwrap().start, 0);
@@ -1104,11 +1261,11 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     ///
     /// // Energy conservation: span intensities sum to total energy.
     /// let sum: u64 = spans.iter().map(|s| s.intensity).sum();
-    /// assert_eq!(sum, pewei.total_energy());
+    /// assert_eq!(sum, pewei.root_total);
     /// ```
     #[must_use]
-    pub fn reconstruct(&self, max_layer: usize) -> Vec<Span<C, V>> {
-        self.try_reconstruct(max_layer)
+    pub fn reconstruct(&self, max_layer: usize, acceptance: ValidationAcceptance) -> Vec<Span<C, V>> {
+        self.try_reconstruct(max_layer, acceptance)
             .expect("PEWEI reconstruction refused an invalid or uncertified span")
     }
 
@@ -1122,7 +1279,12 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
     /// Returns [`ReconstructionError`] for malformed geometry, unrepresentable
     /// addition, subtraction or partition, or a negative nonnegative-domain span without a usable
     /// certificate (or beyond that certificate).
-    pub fn try_reconstruct(&self, max_layer: usize) -> Result<Vec<Span<C, V>>, ReconstructionError> {
+    pub fn try_reconstruct(
+        &self,
+        max_layer: usize,
+        acceptance: ValidationAcceptance,
+    ) -> Result<Vec<Span<C, V>>, ReconstructionError> {
+        let _accepted_report = self.assess_validity().accept(acceptance)?;
         self.reconstruct_internal(max_layer, None, None)
     }
 
@@ -1132,7 +1294,6 @@ impl<C: Coordinate, V: Accumulator + Proratable> Pewei<C, V> {
         bounds: Option<(&[BoundLayer<V>], bool)>,
         root_pair: Option<Tracked<V>>,
     ) -> Result<Vec<Span<C, V>>, ReconstructionError> {
-        self.validate().map_err(ReconstructionError::InvalidGeometry)?;
         if self.layers.is_empty() {
             return Ok(vec![Span {
                 start: self.domain_start,
@@ -1650,7 +1811,7 @@ pub struct Layer<C: Coordinate, V: Accumulator> {
 /// if let Some(tr) = transitions.first() {
 ///     assert!(tr.end.contains_from(tr.start, tr.start));
 ///     assert!(tr.total >= tr.baseline);
-///     assert_eq!(tr.refinement, tr.total - tr.baseline);
+///     assert_eq!(tr.children_total, tr.total - tr.baseline);
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1667,7 +1828,7 @@ pub struct Transition<C: Coordinate, V: Accumulator> {
     /// Refinement energy. Graph extraction folds the current child sums;
     /// rounded bits may differ from `total - baseline`. Stored for convenience
     /// (DC-021-2 Option C).
-    pub refinement: V,
+    pub children_total: V,
     /// G-Tree depth of this node.
     pub depth: u32,
     /// V-Tree depth at extraction time (= BFS depth).
@@ -1707,7 +1868,7 @@ impl<C: Coordinate, V: Accumulator + Weighable> Transition<C, V> {
         if b == 0.0 {
             return None;
         }
-        Some(self.refinement.weight() / b)
+        Some(self.children_total.weight() / b)
     }
 }
 
@@ -1828,8 +1989,91 @@ mod tests {
     //! | Test | Focus |
     //! | --- | --- |
     //! | `detached_hidden_remainder_refuses_unrepresentable_subtraction` | checked hidden-part subtraction reports its error |
+    //! | `bound_regrouping_accepts_complete_image` | a complete rounded image uses retained evidence when layer and G-root folds regroup |
 
-    use super::{DetachedValue, ReconstructionError};
+    use super::{
+        BoundLayer, BoundSnapshot, DetachedValue, ImageValidation, Layer, Pewei, ReconstructionError, Terminal, Transition,
+    };
+    use crate::traits::consistency::{Tracked, fresh_float_evidence};
+    use crate::{ConsistencyOutcome, Endpoint, ValidationStatus};
+
+    #[test]
+    fn bound_regrouping_accepts_complete_image() {
+        let large = 2f64.powi(53);
+        let one = Tracked::leaf_for_test(1.0);
+        let root_pair = Tracked::leaf_for_test(large).add(one.add(one));
+        assert_eq!(root_pair.parts().0, large + 2.0);
+        let image = Pewei::<u64, f64> {
+            domain_start: 0,
+            domain_end: Endpoint::Value(2),
+            domain_bits: 1,
+            geometry_version: 2,
+            root_total: large + 2.0,
+            v_depth_limit: None,
+            layers: vec![
+                Layer {
+                    transitions: vec![Transition {
+                        start: 0,
+                        end: Endpoint::Value(2),
+                        baseline: large,
+                        total: large + 2.0,
+                        children_total: 2.0,
+                        depth: 0,
+                        v_depth: 0,
+                    }],
+                    terminals: vec![],
+                },
+                Layer {
+                    transitions: vec![],
+                    terminals: vec![
+                        Terminal {
+                            start: 0,
+                            end: Endpoint::Value(1),
+                            intensity: 1.0,
+                            depth: 1,
+                            v_depth: 1,
+                        },
+                        Terminal {
+                            start: 1,
+                            end: Endpoint::Value(2),
+                            intensity: 1.0,
+                            depth: 1,
+                            v_depth: 1,
+                        },
+                    ],
+                },
+            ],
+        };
+        assert_eq!(image.try_visible_energy(), Ok(large));
+        assert!(matches!(image.assess_validity(), ImageValidation::Indeterminate(_)));
+        let mut evidence = fresh_float_evidence();
+        evidence.count = Some(2);
+        let bound = BoundSnapshot::new(
+            image,
+            vec![
+                BoundLayer {
+                    transitions: vec![root_pair],
+                    terminals: vec![],
+                },
+                BoundLayer {
+                    transitions: vec![],
+                    terminals: vec![one, one],
+                },
+            ],
+            Some(evidence),
+        )
+        .with_root_pair(root_pair);
+        let ImageValidation::Valid(report) = bound.assess_validity().expect("binding holds") else {
+            panic!("retained evidence should settle the rounded regrouping");
+        };
+        assert_eq!(report.status(), ValidationStatus::Valid);
+        assert!(
+            report
+                .assessments
+                .iter()
+                .any(|finding| finding.site == "C16" && matches!(finding.outcome, ConsistencyOutcome::WithinBound))
+        );
+    }
 
     #[test]
     fn detached_hidden_remainder_refuses_unrepresentable_subtraction() {

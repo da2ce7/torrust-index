@@ -22,9 +22,155 @@
 //! | Partial frontier | [`partial_frontier_cannot_exceed_header`] | a visible frontier cannot exceed its assigned root total |
 //! | Rounded loading | [`scalar_loader_accepts_numerical_uncertainty`] | a scalar loader accepts indeterminate compatibility without claiming validity |
 //! | Empty declaration | [`complete_empty_image_needs_zero_total`] | a complete empty image cannot hide a nonzero header |
+//! | Sparse diagnostic fold | [`unrepresentable_visible_fold_is_indeterminate`] | an unavailable layer-order fold is uncertainty, not a mismatch |
+//! | Signed diagnostic fold | [`bounded_signed_visible_fold_is_indeterminate`] | cancelling children can have an unrepresentable layer intermediate |
 
 use crate::pewei::{Layer, Pewei, Terminal, Transition};
 use crate::{Endpoint, GvGraph, Rng};
+
+#[test]
+fn unrepresentable_visible_fold_is_indeterminate() {
+    use super::traits::SparseExact as S;
+
+    let image = Pewei::<u64, S> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: S(7),
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: Endpoint::Value(2),
+                    baseline: S(4),
+                    total: S(7),
+                    children_total: S(3),
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![
+                    Terminal {
+                        start: 0,
+                        end: Endpoint::Value(1),
+                        intensity: S(2),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                    Terminal {
+                        start: 1,
+                        end: Endpoint::Value(2),
+                        intensity: S(1),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                ],
+            },
+        ],
+    };
+    assert!(matches!(
+        image.try_visible_energy(),
+        Err(crate::pewei::ReconstructionError::UnrepresentableAddition)
+    ));
+    let crate::ImageValidation::Indeterminate(report) = image.assess_validity() else {
+        panic!("an unavailable diagnostic fold is indeterminate");
+    };
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C16" && matches!(finding.outcome, crate::ConsistencyOutcome::Indeterminate(_)))
+    );
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd)]
+struct BoundedSigned(i8);
+
+impl crate::Accumulator for BoundedSigned {
+    type Consistency = crate::Exact;
+    type Addition = crate::traits::ExactCancellativeAddition;
+    type Difference = crate::traits::ExactRepresentedDifference;
+    const DOMAIN: crate::traits::ValueDomain = crate::traits::ValueDomain::Signed;
+
+    fn zero() -> Self {
+        Self(0)
+    }
+    fn add(self, other: Self) -> Self {
+        self.checked_add(other).expect("represented sum")
+    }
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).filter(|value| (-8..=8).contains(value)).map(Self)
+    }
+    fn sub(self, other: Self) -> Self {
+        self.checked_sub(other).expect("represented difference")
+    }
+    fn checked_sub(self, other: Self) -> Option<Self> {
+        self.0.checked_sub(other.0).filter(|value| (-8..=8).contains(value)).map(Self)
+    }
+}
+
+#[test]
+fn bounded_signed_visible_fold_is_indeterminate() {
+    let image = Pewei::<u64, BoundedSigned> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: BoundedSigned(8),
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: Endpoint::Value(2),
+                    baseline: BoundedSigned(8),
+                    total: BoundedSigned(8),
+                    children_total: BoundedSigned(0),
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![
+                    Terminal {
+                        start: 0,
+                        end: Endpoint::Value(1),
+                        intensity: BoundedSigned(1),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                    Terminal {
+                        start: 1,
+                        end: Endpoint::Value(2),
+                        intensity: BoundedSigned(-1),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                ],
+            },
+        ],
+    };
+    assert!(matches!(
+        image.try_visible_energy(),
+        Err(crate::pewei::ReconstructionError::UnrepresentableAddition)
+    ));
+    let crate::ImageValidation::Indeterminate(report) = image.assess_validity() else {
+        panic!("a cancelled signed fold still has an unavailable diagnostic intermediate");
+    };
+    assert!(
+        report
+            .assessments
+            .iter()
+            .any(|finding| finding.site == "C16" && matches!(finding.outcome, crate::ConsistencyOutcome::Indeterminate(_)))
+    );
+}
 
 #[test]
 fn scalar_image_assessment_requires_acceptance() {
@@ -76,7 +222,7 @@ fn scalar_image_assessment_requires_acceptance() {
                 end: Endpoint::Value(2),
                 baseline: 2.0,
                 total: 10.0,
-                refinement: 8.0,
+                children_total: 8.0,
                 depth: 0,
                 v_depth: 0,
             }],
@@ -193,7 +339,7 @@ fn complete_image_requires_intermediate_parent() {
                     end: Endpoint::Value(4),
                     baseline: 0,
                     total: 10,
-                    refinement: 10,
+                    children_total: 10,
                     depth: 0,
                     v_depth: 0,
                 }],
@@ -234,7 +380,7 @@ fn image_record_depth_matches_its_layer() {
 #[test]
 fn exact_transition_child_fold_is_checked() {
     let mut image = hidden_root_image(2);
-    image.layers[1].transitions[0].refinement = 99;
+    image.layers[1].transitions[0].children_total = 99;
     assert!(matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)));
 }
 
@@ -272,7 +418,7 @@ fn hidden_root_image(right: u64) -> Pewei<u64, u64> {
                     end: Endpoint::Value(2),
                     baseline: 1,
                     total: 101 + right,
-                    refinement: 100 + right,
+                    children_total: 100 + right,
                     depth: 0,
                     v_depth: 1,
                 }],
@@ -296,17 +442,24 @@ fn hidden_root_image(right: u64) -> Pewei<u64, u64> {
 fn rootless_prefix_reconstructs_root_total() {
     for (right, expected_total) in [(1, 102), (2, 103)] {
         let image = hidden_root_image(right);
-        image.validate().expect("full image has coherent geometry and totals");
+        let _report = image
+            .assess_validity()
+            .accept_valid_or_indeterminate()
+            .expect("full image has coherent geometry and totals");
         assert_eq!(image.root_total, expected_total);
         assert_eq!(image.try_visible_energy(), Ok(expected_total));
-        let spans = image.try_reconstruct(0).expect("shallow reconstruction succeeds");
+        let spans = image
+            .try_reconstruct(0, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+            .expect("shallow reconstruction succeeds");
         assert_eq!(spans.len(), 1);
         assert_eq!(
             (spans[0].start, spans[0].end, spans[0].intensity),
             (0, Endpoint::Value(2), expected_total)
         );
         for cutoff in [1, 2] {
-            let spans = image.try_reconstruct(cutoff).expect("visible root reconstructs");
+            let spans = image
+                .try_reconstruct(cutoff, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+                .expect("visible root reconstructs");
             assert_eq!(spans.iter().map(|span| span.intensity).sum::<u64>(), expected_total);
             assert_eq!((spans[0].intensity, spans[1].intensity), (100, right + 1));
         }
@@ -326,7 +479,9 @@ fn empty_extraction_cutoff_reconstructs_root_total() {
         assert_eq!(image.layers.len(), 0);
         assert_eq!(image.root_total, f64::from(expected_total));
         assert_eq!(image.try_visible_energy(), Ok(0.0));
-        let spans = image.try_reconstruct(0).expect("cut image reconstructs");
+        let spans = image
+            .try_reconstruct(0, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+            .expect("cut image reconstructs");
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0].intensity, f64::from(expected_total));
     }
@@ -336,16 +491,26 @@ fn empty_extraction_cutoff_reconstructs_root_total() {
 fn orphan_entry_waits_for_parent() {
     let image = hidden_root_image(2);
     assert_eq!(image.try_visible_energy(), Ok(103));
-    let shallow = image.try_reconstruct(0).expect("orphan is accepted");
+    let shallow = image
+        .try_reconstruct(0, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+        .expect("orphan is accepted");
     assert_eq!(shallow[0].intensity, 103);
-    let with_parent = image.try_reconstruct(1).expect("parent makes left entry usable");
+    let with_parent = image
+        .try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+        .expect("parent makes left entry usable");
     assert_eq!((with_parent[0].intensity, with_parent[1].intensity), (100, 3));
 
     let mut prefix = image;
     prefix.layers.truncate(1);
     prefix.v_depth_limit = Some(0);
     assert_eq!(prefix.try_visible_energy(), Ok(100));
-    assert_eq!(prefix.try_reconstruct(0).unwrap()[0].intensity, 103);
+    assert_eq!(
+        prefix
+            .try_reconstruct(0, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+            .unwrap()[0]
+            .intensity,
+        103
+    );
 }
 
 #[test]
@@ -364,7 +529,7 @@ fn one_child_total_gap_is_rejected() {
                     end: Endpoint::Value(2),
                     baseline: 2,
                     total: 10,
-                    refinement: 8,
+                    children_total: 8,
                     depth: 0,
                     v_depth: 0,
                 }],
@@ -382,20 +547,39 @@ fn one_child_total_gap_is_rejected() {
             },
         ],
     };
-    assert!(image.validate().is_err(), "complete image accepted an unexplained total gap");
+    assert!(
+        image.assess_validity().accept_valid_or_indeterminate().is_err(),
+        "complete image accepted an unexplained total gap"
+    );
     let mut partial = image.clone();
     partial.v_depth_limit = Some(1);
-    partial.validate().expect("partial image may retain a hidden remainder");
-    let spans = partial.try_reconstruct(1).expect("partial image reconstructs");
+    let _report = partial
+        .assess_validity()
+        .accept_valid_or_indeterminate()
+        .expect("partial image may retain a hidden remainder");
+    let spans = partial
+        .try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+        .expect("partial image reconstructs");
     assert_eq!((spans[0].intensity, spans[1].intensity), (4, 6));
 
     let mut complete = image;
     complete.root_total = 5;
     complete.layers[0].transitions[0].total = 5;
-    complete.layers[0].transitions[0].refinement = 3;
-    complete.validate().expect("complete exact image conserves its visible total");
-    assert_eq!(complete.try_reconstruct(0).unwrap()[0].intensity, 5);
-    let spans = complete.try_reconstruct(1).unwrap();
+    complete.layers[0].transitions[0].children_total = 3;
+    let _report = complete
+        .assess_validity()
+        .accept_valid_or_indeterminate()
+        .expect("complete exact image conserves its visible total");
+    assert_eq!(
+        complete
+            .try_reconstruct(0, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+            .unwrap()[0]
+            .intensity,
+        5
+    );
+    let spans = complete
+        .try_reconstruct(1, crate::ValidationAcceptance::AcceptValidOrIndeterminate)
+        .unwrap();
     assert_eq!((spans[0].intensity, spans[1].intensity), (4, 1));
 }
 
@@ -439,8 +623,8 @@ fn rounded_refinement_surfaces_differ() {
         .find(|entry| entry.depth == 0)
         .unwrap();
     assert_eq!(root.baseline, 2f64.powi(53));
-    assert_eq!(root.refinement, 1.0);
+    assert_eq!(root.children_total, 1.0);
     assert_eq!(image.root_total, 2f64.powi(53));
     let (_, scalar) = graph.layers().find(|(_, node)| node.depth == 0).unwrap();
-    assert_eq!(scalar.refinement(), 0.0);
+    assert_eq!(scalar.residual_refinement(), 0.0);
 }

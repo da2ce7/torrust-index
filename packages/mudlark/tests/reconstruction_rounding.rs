@@ -17,7 +17,7 @@ fn odd_background_conserves_at_every_truncation() {
     }
     let graph = support::ready(&graph);
     let image = graph.extract();
-    assert_eq!(image.total_energy(), 11);
+    assert_eq!(image.root_total, 11);
     let first_root_layer = image
         .layers
         .iter()
@@ -27,9 +27,14 @@ fn odd_background_conserves_at_every_truncation() {
         })
         .expect("root entry is present");
     for max_layer in first_root_layer..image.layer_count() {
-        let spans = image.reconstruct(max_layer);
+        let spans = image.reconstruct(max_layer, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate);
         let reconstructed: u64 = spans.iter().map(|span| span.intensity).sum();
-        assert_eq!(reconstructed, image.total_energy(), "layer {max_layer}");
-        assert_eq!(graph.try_reconstruct(max_layer).unwrap(), spans);
+        assert_eq!(reconstructed, image.root_total, "layer {max_layer}");
+        assert_eq!(
+            graph
+                .try_reconstruct(max_layer, torrust_mudlark::ValidationAcceptance::AcceptValidOrIndeterminate)
+                .unwrap(),
+            spans
+        );
     }
 }
