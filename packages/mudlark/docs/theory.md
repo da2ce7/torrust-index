@@ -569,9 +569,9 @@ When temporal modulation is applied, the code's state is a three-stage spatiotem
 
 ### 8.1 The PEWEI as Code Readout
 
-The PEWEI is a static reading of the dynamic code's state. It is extracted by a single breadth-first walk of the V-Tree — not the G-Tree — producing layers in approximate significance order.
+The PEWEI is a static reading of the dynamic code's state. It is extracted by a single breadth-first walk of the V-Tree — not the G-Tree — producing layers in V-depth order.
 
-The V-Tree's competitive ranking determines the layer ordering. The G-Tree's spatial structure determines each entry's region, baseline, and total. The PEWEI reads both trees through their shared nodes.
+The V-Tree's competitive depths determine the layer ordering. This is not a significance-rank guarantee: for positive M, the governed tree $[0,[M,M],[M,M]]$ emits only zero at its first entry-bearing layer, with all mass deeper. The G-Tree's spatial structure determines each entry's region, baseline, and total. The PEWEI reads both trees through their shared nodes. It also copies the G-root's stored subtree total into required root_total, outside the layers, including when a cutoff emits no entries.
 
 ### 8.2 Two Node Types
 
@@ -580,17 +580,19 @@ The V-Tree's competitive ranking determines the layer ordering. The G-Tree's spa
 | Field                  | Source          | Code-theoretic meaning                             |
 | ---------------------- | --------------- | -------------------------------------------------- |
 | Region $[l, r)$        | G-node interval | The symbol this codeword describes                 |
-| Baseline $B$           | $g.\text{own}$  | Pre-refinement measurement (the frozen benchmark)  |
+| Baseline $B$ | $g.\text{own}$ | Current own; pristine pre-split provenance only under §8.4 |
 | Total $S$              | $g.\text{sum}$  | Stored subtree ledger total; ancestral mass is separate |
-| Refinement $R = S - B$ | Derived         | Mass attributed to confirmed sub-scale structure   |
-| Ratio $R/B$            | Derived         | Refinement relative to baseline                    |
+| Child fold R (children_total) | Immediate-child stored sums | Current sub-scale ledger amount |
+| Ratio $R/B$ | Derived when B is positive | Child fold relative to current own |
 
 **Terminal nodes** (zero-child G-nodes): codewords at the finest current resolution. They carry:
 
 | Field           | Source                        | Code-theoretic meaning                                       |
 | --------------- | ----------------------------- | ------------------------------------------------------------ |
 | Region $[l, r)$ | G-node interval               | The symbol this codeword describes                           |
-| Intensity $I$   | $g.\text{own} = g.\text{sum}$ | Direct measurement at the code's finest available resolution |
+| Intensity I | Stored g.sum | Terminal subtree total; own equality requires exact coherence |
+
+Node::residual_refinement() retains the distinct stored S−B calculation. For baseline $2^{53}$ and child fold one, rounded S can be $2^{53}$, giving residual zero. The child-fold ratio and parent residual are not interchangeable.
 
 ### 8.3 Progressive Reconstruction
 
@@ -602,34 +604,38 @@ $$
 l+r=b.
 $$
 
-An image is additive-consistent when each both-visible transition's stored total equals its baseline plus both child totals in realised addition. For an additive-consistent nonnegative integer image with representable totals, successful reconstruction conserves represented mass through expansion and truncation. Validation checks the both-visible additive identity for carriers declaring exact realised addition; for rounded or undeclared carriers it checks subtraction availability without certifying that identity.
+An image is **additive-consistent** when a visible root record's total equals root_total and each both-visible transition's stored total equals its baseline plus both child totals in realised addition. Reconstruction additionally validates nonnegative residuals and representability. In the exact nonnegative integer scope, these conditions and RC-I1 imply conservation through expansion and truncation. For rounded or undeclared carriers, subtraction availability alone does not certify these additive identities.
 
-**Argument.** Both-visible expansion partitions the background and adds the children’s contributions. One-visible expansion uses the corresponding background part and the checked hidden-child remainder. Neither-visible expansion emits the accumulated background and stored total. Induction over the reconstruction tree gives conservation.
+**Argument.** Each descent state emits total $a+t$. In a two-child branch, conservation follows from $a+b+t_l+t_r=a+t$; in a one-child branch from $a+b+u+(t-b-u)=a+t$. The initial inherited mass is zero and initial total is root_total; a visible root supplies the same total by the required equality. Nonnegative validated remainders and RC-I1 give covering spans. Induction proves every prefix conserves root_total in this exact scope.
 
-**Falsifiers.** Duplicating `floor(b/2)` for odd `b`; using the wrong geometric half in a one-visible branch; unchecked overflow; or accepting inconsistent image totals as valid for a carrier declaring exact realised addition.
+For complete exact images, parent closure and nonnegative residuals make the root equal the visible-own fold plus all hidden remainders. Requiring that fold to equal root_total closes the complete sole-child gap without a child mask.
+
+**Complete-image numerical validation.** Validation has three outcomes: valid, invalid and indeterminate. Where addition is declared exact, a representable checked layer fold must equal root_total; an unrepresentable reference-fold intermediate is indeterminate for every carrier. For rounded carriers, compare that fold with the stored root using the existing bound snapshot, tracked radii and applicable arithmetic-history evidence. With usable evidence, equal centers or overlapping certified enclosures satisfy the rounded compatibility check; certified disagreement is invalid; unavailable or inconclusive evidence is indeterminate. An independent geometry or copy-identity failure still invalidates the image; failure of the diagnostic reference fold makes that numerical assessment indeterminate, without changing existing local arithmetic refusals. Rounded compatibility proves neither equality of exact underlying totals nor bitwise conservation of a refined reconstruction.
+
+The bound comparison folds transition baselines as represented leaves and terminal totals with their stored evidence, in the same order as try_visible_energy; the root remains its stored tracked aggregate. Neither side is manufactured as a zero-error aggregate. A scalar image has no private evidence for this rounded sum relation: equal scalar bits alone do not turn its indeterminate comparison into a certified one. Indeterminate means no established mismatch and no established numerical compatibility; reconstruction of such an image requires the caller's explicit acceptance of indeterminacy and remains subject to existing arithmetic guards, without a conservation certificate. Public validation of a complete f32 or f64 image can never return valid: bound images are crate-internal and graph reconstruction returns spans, not their numerical report. Indeterminate includes gross disagreement: with matching root/header ten, baseline two, children_total eight and sole child three, the complete scalar floating image is indeterminate. The same payload declared partial is valid if its structural guards pass, because no numerical assessment is required; that status proves no equality of its totals. A complete image with no records and a header unequal to zero is structurally invalid for every carrier.
+
+The image interface is assess_validity(), returning the three distinct outcomes rather than a binary Result; the old validate() method is removed. require_valid accepts only Valid; accept_valid_or_indeterminate explicitly accepts either non-invalid outcome. Reconstruction requires a ValidationAcceptance argument with that same choice and reassesses the image it consumes. Stored-image loading makes the latter choice explicitly: it accepts Valid and Indeterminate and refuses Invalid; a loaded image is not thereby certified valid.
+
+**Counterexample to literal rounded equality.** Binary64 root own $A=2^{53}$ and two unit children give stored root $A+(1+1)=A+2$, but the visible layer fold $(A+1)+1=A$. A coherent complete extraction is not invalidated by that rounding difference: usable enclosures certify compatibility, otherwise the result is indeterminate. Neither changing the header nor declaring the image partial is permitted as a substitute for this assessment.
+
+**Falsifiers.** Duplicating `floor(b/2)` for odd b; using the wrong geometric half in a one-visible branch; unchecked overflow; or accepting inconsistent image totals. In particular, header seven with root total ten, baseline two and children three and five fails root/header equality despite local additivity. Header five with root total ten, own two and sole child three fails the same equality despite visible own sum five; without it the complete check would leave hidden remainder five.
 
 The PEWEI supports truncation at any layer depth $k$. Reconstruction uses G-I1 ($g.\text{sum} = g.\text{own} + \sum_c c.\text{sum}$) to separate baselines from refinements:
 
 - **Expanded node** (children visible at truncation depth): the baseline persists as uniform background. Children add finer structure additively.
 - **Truncated node** (children not visible): the total $g.\text{sum}$ serves as a lump substitute. No spatial detail below this codeword.
 
-This additive reconstruction covers the domain while preserving ancestral baselines as background. Integer pro-rating truncates the first half, but RC-I1 assigns the exact complementary remainder to the other half, conserving represented nonnegative integer mass for valid images with representable totals. IEEE subtraction, pro-rating and folding can round, so emitted floating scalar totals need not equal the represented root center bit for bit. A nonnegative negative residual needs a graph-backed certificate for silent clamping, while a scalar image refuses it. Each additional layer refines the estimate by splitting coarse regions into sub-regions with confirmed structure.
+This additive reconstruction covers the domain while preserving ancestral baselines as background. Integer pro-rating truncates the first half, but RC-I1 assigns the exact complementary remainder to the other half, conserving represented nonnegative integer mass for valid images with representable totals. IEEE subtraction, pro-rating and folding can round, so emitted floating scalar totals need not equal the represented root center bit for bit. A negative residual in a nonnegative domain needs a graph-backed certificate for silent clamping, while a scalar image refuses it. An additional layer can activate retained descendants once their ancestors appear; it need not improve any specified error.
 
-**Replacement is wrong.** Stamping a parent's total and then overwriting with children's values loses the parent's baseline — the pre-refinement energy that persists as background. The additive property is a consequence of the catalytic split: the parent was not consumed, so its energy persists.
+**Replacement is wrong.** Stamping a parent's total and then overwriting with children's values loses the parent's baseline — current own that persists as background. The additive property is a consequence of the catalytic split: the parent was not consumed, so its energy persists.
 
-### 8.4 Self-Calibrating Baselines
+### 8.4 Baselines and Statistical Interpretation
 
-Each frozen benchmark is a direct measurement at the moment the code decided to allocate more precision. Under a spatially uniform null hypothesis, the baseline is the expected energy in the region before spatial structure was resolved. The refinement $R = S - B$ is the energy attributed to confirmed sub-scale structure.
+A baseline is current own, obtained without another estimation pass. It equals pristine pre-split mass only if no intervening absorption, renewed receiving phase or filter changed it. Restoring a missing child does not restore the old provenance.
 
-The baselines are:
+A child fold measures accumulated sub-scale ledger mass, not contrast: equal child totals five/five have child fold ten and left-right difference zero. Long uniform exposure can exceed a fixed historic baseline. Budget removal need not reject a statistically insignificant value.
 
-- **Exact** (direct measurement, not an estimate)
-- **Spatially adaptive** (each region has its own)
-- **Scale-adaptive** (each refinement level has its own)
-- **Zero-cost** (no separate calibration pass)
-- **Self-referential** (deposited by the same observations they calibrate)
-
-The self-referentiality is the trade-off: the same data determines both the signal structure and the calibration threshold. Under intensity-proportional noise models (Poisson, counting), the baseline $B$ is both the expected background and the natural noise scale. Under additive noise models (Gaussian), converting $B$ to a noise floor requires an external variance estimate.
+A noise interpretation needs a stochastic process, exposure times and selection rule. For a fixed-exposure Poisson count, mean and variance equal intensity times exposure; an adaptively stopped baseline is neither automatically the expectation nor a calibrated standard deviation. Additive-noise models need variance information. Temporal precedence does not imply independence: past and future observations can share a latent random intensity. These are stored data for a possible statistical model, not an automatic noise calibration theorem.
 
 ### 8.5 The Wavelet Parallel
 
@@ -637,25 +643,25 @@ The G-Tree's decomposition is structurally parallel to wavelet analysis:
 
 | Wavelet concept     | G-Tree structural parallel                  |
 | ------------------- | ------------------------------------------- |
-| Scaling coefficient | $g.\text{own}$ (pre-refinement measurement) |
+| Scaling coefficient | $g.\text{own}$ (current own datum) |
 | Detail coefficient  | Children's sum asymmetry ($S_L - S_R$)      |
-| Zero coefficient    | Evicted children (no structure found)       |
+| Missing coefficient | Removed child; its mass may have been positive and absorbed |
 
-The parallel is richer than exact: a G-Tree node carries three independent quantities ($g.\text{own}$, $S_L$, $S_R$) versus a wavelet node's two (scaling + detail). The additional degree of freedom separates pre-refinement energy from post-refinement energy — a distinction wavelets do not make.
+The parallel is not an algebraic wavelet transform. Under exact addition, a binary G-node has three quantities ($g.\text{own}$, $S_L$, $S_R$), whereas a Haar pair has two (scaling and detail). Own and $S_L-S_R$ do not determine total: $(0,1,1)$ and $(0,2,2)$ have the same own and contrast but totals two and four. The extra ledger separates current own from descendant mass, not necessarily before-split from after-split history.
 
 ### 8.6 The Coding Structure of the PEWEI
 
 | Coding concept                   | PEWEI mechanism                            |
 | -------------------------------- | ------------------------------------------ |
 | Code structure                   | Kraft equality (contour partition)         |
-| Codeword lengths                 | G-Tree depths                              |
+| Codeword lengths | Completed contour depths, including missing-half virtual leaves |
 | Decomposition coefficients       | $g.\text{own}$ at each scale               |
 | Significance ordering            | V-depth order, not a rank guarantee; mean depth $\leq1+5H/(3\log_2 3)$ under §4.3 |
 | Progressive truncation           | Breadth-first V-Tree walk                  |
-| Zerotree / insignificant subtree | Evicted code region (contracted, absorbed) |
-| Per-coefficient calibration      | Frozen baseline at split time              |
+| Omitted spatial detail | Removed cells, possibly carrying positive absorbed mass |
+| Per-region data | Current own; provenance and statistical premises in §8.4 |
 
-The PEWEI encodes signal, significance ordering, and calibration context in a single extraction pass at cost $O(|V|)$.
+The PEWEI copies current ledgers and V-depth positions in one extraction pass, costing $O(|V|)$ visits plus output and arithmetic. It provides data for possible calibration, not a calibrated statistic.
 
 ---
 

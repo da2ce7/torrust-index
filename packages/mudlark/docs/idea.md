@@ -6593,28 +6593,28 @@ All endpoints in this table lie in $\mathcal E$. The off-lattice raw decompositi
 
 ## Chapter 1. What It Is
 
-The Dual-Tree Value-Stratified Index (G-V Graph) is a living structure. It grows under observation, contracts under decay, and continuously restructures through competition. At any moment, the graph holds a state of knowledge — what has been measured, where structure has been confirmed, and what remains indistinguishable from noise.
+The Dual-Tree Value-Stratified Index (G-V Graph) is a living structure. It grows under eligible observations, contracts when maintenance requires it, and restructures through competition. Its state records current ledger values and retained resolution, not a statistical decision about which observations were noise.
 
-The **Progressive Entropic-Wavelet Exposure Image** (PEWEI) is a static reading of that state. It is to the G-V Graph what a photograph is to a scene: a snapshot of a dynamic process, taken at a moment, encoding both the accumulated measurement and the history of the measurement process itself.
+The **Progressive Entropic-Wavelet Exposure Image** (PEWEI) is a static reading of that state. It is to the G-V Graph what a photograph is to a scene: a snapshot of a dynamic process, taken at a moment. The snapshot retains current own datums; it does not reconstruct the full measurement history.
 
-The PEWEI is extracted by a single breadth-first walk of the V-Tree (§9), reading fields that already exist on every node. Two lightweight derived quantities — refinement and a baseline ratio — are computed per phase transition node. The competitive ranking, the spatial decomposition, and the benchmark calibration were all performed by the same observations that built the graph. The PEWEI reads them out in significance order.
+The PEWEI is extracted by a single breadth-first walk of the V-Tree (§9), reading existing node fields and separately copying root_total. A child fold and a guarded baseline ratio are derived per transition. The spatial decomposition and competitive V-depth ordering were produced by the observations, policy and maintenance that built the graph.
 
-A consequence of this design is that the same observations serve both as the signal and as the calibration data. This is a structural property, not an incidental one: the frozen benchmarks that provide scale-adaptive baselines were deposited by the same measurements they calibrate. Whether this circularity is an advantage (no separate estimation pass, perfect scale-locality) or a limitation (no independent noise reference) depends on the application. §6 develops this trade-off.
+The same observations supply both the ledger and any proposed calibration data. No separate estimation pass is needed to read the baselines, but independent noise information does not follow. §6 states the provenance and statistical premises.
 
 ---
 
 ## Chapter 2. Structure
 
-A PEWEI consists of an ordered sequence of **layers**, each corresponding to a V-Tree depth. Within each layer, two populations of nodes appear:
+A PEWEI carries required root_total in the accumulator carrier, copied from the G-root's stored subtree total at extraction, independently of its ordered **layers** at V-depths. Empty visible layers do not imply zero total. The unreleased geometry_version remains 2; no child mask is added. A fresh empty graph carries its stored zero. Remove total_energy and try_total_energy in favor of the field; try_visible_energy folds only stored transition baselines and terminal totals, in layer order, and can fail on unrepresentable addition. Within each layer, two populations of nodes appear:
 
-**Phase transition nodes.** These are V-entries backed by G-nodes with confirmed sub-scale structure (internal or semi-internal — at least one G-child). Each carries:
+**Phase transition nodes.** These are V-entries backed by G-nodes with retained sub-scale cells (internal or semi-internal — at least one G-child). Each carries:
 
 | Field                  | Source         | Meaning                                                  |
 | ---------------------- | -------------- | -------------------------------------------------------- |
 | Region $[l, r)$        | G-node range   | The spatial domain of this transition                    |
 | Baseline $B$           | $g.\text{own}$ | Direct accumulation at this node (see note below)        |
-| Total $S$              | $g.\text{sum}$ | Total energy in this region including all refinement     |
-| Refinement $R = S - B$ | Derived        | Energy attributed to confirmed sub-scale structure       |
+| Total $S$ | $g.\text{sum}$ | Stored subtree total; ancestral own is separate |
+| Child fold R (children_total) | Checked immediate-child sum | Current left-plus-right stored subtree totals, absent child zero |
 | Baseline ratio $R / B$ | Derived        | Refinement relative to baseline ($B > 0$ guard required) |
 
 **Terminal nodes.** These are V-entries backed by terminal G-nodes (zero children). Each carries:
@@ -6622,51 +6622,32 @@ A PEWEI consists of an ordered sequence of **layers**, each corresponding to a V
 | Field           | Source                        | Meaning                                           |
 | --------------- | ----------------------------- | ------------------------------------------------- |
 | Region $[l, r)$ | G-node range                  | The spatial domain of this measurement            |
-| Intensity $I$   | $g.\text{own} = g.\text{sum}$ | Direct measurement at finest available resolution |
+| Intensity I | Stored g.sum | Terminal subtree total; equals own under exact coherence |
 
-Phase transition nodes record **where and when the signal revealed internal structure**. Terminal nodes record **the current finest-resolution measurement**.
+Node::residual_refinement() instead computes stored total minus own. The two meanings agree under exact additive coherence, not under rounding: baseline $2^{53}$ and child fold one can give stored total $2^{53}$ and residual zero. The public names distinguish them; the baseline ratio uses children_total. Identities below that equate R with S−B assume exact additive coherence; rounded child folds and parent residuals keep their distinct meanings.
+
+Phase transition nodes record **where children remain**. Terminal nodes record **the current finest retained subdivision**. Neither population by itself identifies historical point mass in its region: earlier ancestor own remains at the ancestor.
 
 > **Baseline semantics depend on G-node state.** The baseline $B = g.\text{own}$ carries different provenance for different node states:
 >
 > | G-node state            | Baseline contains                                                                                        | Character                                 |
 > | ----------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-> | Internal (2 children)   | Pre-split accumulation only                                                                              | Frozen historical record                  |
-> | Semi-internal (1 child) | Pre-split accumulation + absorbed evicted child's sum + post-eviction observations in the uncovered half | Hybrid of history and ongoing measurement |
+> | Internal (2 children) | Current own, possibly including earlier absorption/receiving/filtering | Fixed against new observations while both children remain |
+> | Semi-internal (1 child) | Current own from direct receipt, absorption and any filtering | Hybrid of retained history and ongoing receipt |
 >
-> For fully internal nodes, $B$ is a clean pre-refinement measurement — the total energy observed before the region was subdivided. For semi-internal nodes, $B$ is contaminated by post-split events: it includes energy folded in from the removed child (§IDEA M-12.5 Step 5) and fresh observations in the vacated half. The baseline ratio $R / B$ has correspondingly different interpretations in the two cases. §6 develops the consequences.
+> For fully internal nodes, B is fixed against new observations, but is a pristine pre-refinement measurement only under §6.1's provenance conditions. For semi-internal nodes, $B$ is contaminated by post-split events: it includes energy folded in from the removed child (§IDEA M-12.5 Step 5) and fresh observations in the vacated half. The baseline ratio $R / B$ has correspondingly different interpretations in the two cases. §6 develops the consequences.
 >
-> The baseline ratio is undefined when $B = 0$. Under the standard configuration (P0–P5) with non-negative observations, $B > 0$ at split time (the node exceeded the split threshold $\theta > 0$). Under user-applied attenuation ($\text{att} < 1$, §IDEA M-14.3), $B$ may attenuate toward zero after splitting. Under amplification ($\text{att} > 1$), $B$ grows — the frozen baseline strengthens, raising the bar for the baseline ratio. Under annihilation ($\text{att} = 0$), $B$ is reset to zero; the baseline ratio becomes undefined until re-accumulation. The extraction algorithm (§9) guards against division by zero.
+> The baseline ratio requires a positive denominator and supported scalar division. A pristine Standard split has $B>\theta>0$, but filtering can later make it zero. Common positive exact scaling of B and R leaves R/B unchanged; depth-selective scaling need not. At zero base, positive-exponent parts vanish, while a zero-exponent target root remains (§IDEA M-14.3). The ratio is read only after the resulting parts and folds are current.
 
 ---
 
 ## Chapter 3. The Layer Ordering
 
-The PEWEI emits one layer per V-Tree depth. The V-Tree's competitive mechanism places high-importance entries at shallow depths and low-importance entries deep. The PEWEI's layer ordering inherits this:
+The PEWEI emits one layer per V-Tree depth. This is competitive depth order, not value rank or geometric depth order. Empty positions preserve V-depth indices.
 
-```
-Layer 0 (V-depth 0):
-    The V-root. Typically structural (after the first split),
-    contributing no entries. In a single-entry tree (before
-    the first split), the sole entry appears here.
+**Counterexample.** Let the V-root have children $[1,T,T]$, with T an arbitrarily large balanced subtree of equal leaf masses greater than one. The unit entry appears at depth one while arbitrarily many heavier entries appear later; all max-uncle constraints hold. No bounded rank error follows.
 
-Layer 1 (V-depth 1):
-    The V-root's children. Dominant energy structures.
-    Highest importance. Typically the first non-empty layer.
-
-Layer 2 (V-depth 2):
-    Secondary structures that proved themselves
-    against Layer 1's competitive benchmarks.
-
-Layer k (V-depth k):
-    Progressively finer detail.
-    Each entry earned its position by outgrowing
-    its uncles through the competitive mechanism.
-
-Final layers:
-    The finest confirmed detail.
-    Marginally significant.
-    Deepest in the V-Tree tournament.
-```
+A record can be visible without being spatially usable. Its activation depth for the parent-connected descent is the maximum V-depth of the G entries on its root-to-record ancestry. An orphan behind a hidden parent remains inside the coarser total until that chain is visible.
 
 Early layers may be empty — containing only structural scaffolding whose entry-children appear at the next depth. This is normal. The first non-empty layer in a typical tree is layer 1.
 
@@ -6682,99 +6663,61 @@ where $H$ is the Shannon entropy of the importance distribution. This is a mean-
 
 A PEWEI supports reconstruction at any truncation depth, but reconstruction is not naive summation. Because phase transition nodes' totals ($g.\text{sum}$) include their descendants' contributions, simply summing all visible nodes would double-count. A top-down reconstruction algorithm (§10) resolves this by distinguishing each transition's **baseline** ($g.\text{own}$, used as additive background when children are visible) from its **total** ($g.\text{sum}$, used as a lump substitute when children are truncated). The mechanism is developed fully in §10; the properties that result are:
 
-- **The domain is covered when the root entry is visible.** The algorithm carries baselines and transition totals through the spatial partition. Integer pro-rating truncates one share, while RC-I1 assigns the exact complementary remainder to the other, conserving represented nonnegative integer mass for valid images with representable totals. IEEE operations round, so emitted floating scalar totals need not equal the represented root center bit for bit. A detached image's geometry check cannot certify a negative rounded residual. In typical trees the G-root's entry sits at V-depth 1, so $\text{max\char95 layer} \geq 1$ gives root coverage.
+- **The domain is covered at every cutoff, including an empty prefix.** The independent root_total supplies the initial assigned total. RC-I1 conserves representable nonnegative integer mass; rounded reconstruction retains §10.4's numerical qualifications. A visible orphan remains unplaced until its ancestry appears.
 
 - **Each layer exposes another V-depth.** Its entries need not be the next largest by weight. A layer can make additional spatial detail available when the required ancestor context is present; the sampling theorem supplies no rank or reconstruction-error guarantee.
 
 - **The exact additive model has a depth bound.** Under §IDEA M-18.1's premises, each positive entry obeys its pointwise weight/depth inequality. This does not order all entries by weight or prove a best k-term approximation. The mean bound of §IDEA M-18.2 additionally samples those same masses; native rounded probabilities need their own error account.
 
-```
-Truncate at layer 0:
-    Typically empty. Reconstruction outputs zero or
-    uses whatever entries exist at V-depth 0.
+| Cutoff | Reconstruction |
+| --- | --- |
+| No root record visible | One full-domain span carrying root_total |
+| Root visible, children hidden | The root's assigned total remains coarse |
+| Prefix through V-depth k | Parent-connected visible records can activate subdivisions; other records remain inside coarse totals |
+| Complete image, full cutoff | Retained geometry is available; ancestral own is still distributed by the chosen background model |
 
-Truncate at layer 1:
-    Dominant structures visible. Correct total
-    when the G-root's entry is included.
-    No internal structure resolved.
-
-Truncate at layer k:
-    All detail validated through k levels of competition.
-    Unresolved regions carry their parent's total,
-    uniformly distributed — the best estimate
-    available at the truncated resolution.
-
-Full depth:
-    Complete measurement at finest confirmed resolution.
-    Everything below the finest frozen benchmark
-    was adjudicated by the competitive mechanism.
-```
-
+No cutoff is a best-approximation or noise-rejection certificate.
 **Reconstruction is additive, not replacement.** Each transition's baseline persists as uniform background beneath finer-scale detail added by its children. §10.2 develops why naive replacement is incorrect and demonstrates the energy accounting failure it produces.
 
 ---
 
 ## Chapter 5. The Wavelet Decomposition
 
-The G-Tree is an adaptive multi-resolution decomposition of the domain $[0, 2^N)$. At each internal G-node, the structure admits a parallel — structural but not algebraically exact — to wavelet transforms:
+The G-Tree is an adaptive multi-resolution decomposition of the domain $[0,2^N)$. Its parallel to wavelet transforms is structural, not an algebraic identity:
 
-| Standard Haar wavelet                         | G-Tree structural parallel                               |
-| --------------------------------------------- | -------------------------------------------------------- |
-| Scaling coefficient (coarse approximation)    | $g.\text{own}$ — the pre-refinement measurement          |
-| Detail coefficient (fine correction)          | Children's sum asymmetry: $S_L - S_R$                    |
-| Zero coefficient (no structure at this scale) | Evicted children — the tree found nothing and contracted |
+| Haar quantity | G-Tree parallel | Limit |
+| --- | --- | --- |
+| Scaling (coarse approximation) | Current own B | Pristine pre-split provenance requires §6.1 |
+| Detail (signed contrast) | $S_L-S_R$ under supported subtraction | Child fold $R=S_L+S_R$ is not contrast |
+| Zero detail | Equal left/right values | Eviction does not imply equality or zero mass |
 
-The parallel is structural, not algebraic. A Haar node carries two values (scaling + detail) and reconstructs two children exactly. A G-Tree node carries three independent quantities: $g.\text{own}$, $S_L$, and $S_R$, linked by G-I1 ($g.\text{sum} = g.\text{own} + S_L + S_R$). Knowing $g.\text{own}$ and $S_L - S_R$ is not sufficient for reconstruction — the third degree of freedom ($S_L + S_R$, equivalently $g.\text{sum}$) is also needed. The G-Tree decomposition is richer than a wavelet transform: at each scale, it separates the pre-refinement energy ($g.\text{own}$) from the post-refinement energy ($S_L + S_R$), a distinction wavelets do not make.
+Under exact addition, B, $S_L$ and $S_R$ are three quantities with $S=B+S_L+S_R$. B and $S_L-S_R$ alone do not determine S: $(B,S_L,S_R)=(0,1,1)$ and $(0,2,2)$ have the same baseline and contrast but totals two and four. Keeping both baseline and child fold permits reconstruction; it is not an orthogonal wavelet transform.
 
-The decomposition is **adaptive** in two ways:
+The decomposition is adaptive in two ways. Geometry follows eligible observations, restoration and removal under the budget; competitive V-depth determines extraction order (§3). Neither adaptation proves that smooth regions stay coarse or structured regions become fine. A repeatedly observed missing half can stay coarse under the existing guards (§IDEA M-13.2).
 
-1. **Spatially adaptive.** The G-Tree materialises nodes only where observations warranted refinement. Regions where the signal is smooth have coarse cells. Regions where the signal has structure have fine cells. The sparsity pattern was determined by the signal itself.
+**Benchmark cascading.** Along a G-ancestor chain, current own values supply local data at several scales. The V-uncles used for competition need not be these G-ancestors. Bootstrap and catalytic splits need not follow a promotion; restoration can retain absorbed mass. No monotone baseline sequence or calibration law follows.
 
-2. **Approximately significance-ordered.** The V-Tree ranks every coefficient by its competitive importance. Standard wavelet transforms produce all coefficients at all scales and then sort them. The G-V Graph produces coefficients as they are created and the V-Tree maintains an approximate significance ordering dynamically.
-
-**Benchmark cascading.** Under typical operation, frozen benchmarks form an approximate cascade of quantisation contexts across scales (§IDEA M-10.2, §IDEA M-13.5):
-
-```
-Scale 0: Benchmark B₀ — pre-refinement energy at the coarsest level
-    ↓
-Scale 1: Benchmark B₁ — earned competitive promotion (typically
-         by outgrowing B₀ as uncle, though the V-Tree topology
-         may route through a different competitive path)
-    ↓
-Scale 2: Benchmark B₂ — earned promotion against its uncles
-    ↓
-    ...
-```
-
-Each benchmark was earned through the competitive mechanism — the entry accumulated enough importance to outgrow its uncles and trigger promotion, which authorised the split that froze the benchmark. The entry's uncle is **typically** the direct G-parent's frozen entry, but the relevant uncle depends on V-Tree topology, which is shaped by the full competitive history. The cascade is the common case under spatially coherent observation patterns, not a structural guarantee. The contexts are approximately self-calibrating — deposited by the same measurements they describe, at approximately the scale where calibration is needed.
-
-Under attenuation (§IDEA M-14.3), benchmarks in the cascade attenuate at rates determined by their G-depth — deeper benchmarks fade faster under depth-selective decay ($q > 0$), causing the cascade to soften from the bottom up. Under amplification with $q > 0$, the cascade sharpens from the bottom up — deep benchmarks strengthen faster than shallow ones. Under annihilation, the cascade is flattened — all benchmarks reset to zero, and the tree must rebuild the entire cascade from new observations.
+For fixed topology and ownership, depth-selective exact scaling changes these data according to §IDEA M-14.3's exponents. Uniform positive scaling leaves baseline ratios unchanged. Zero base annihilates positive-exponent values but can preserve the target-root datum; scaling alone removes no cells.
 
 ---
 
 ## Chapter 6. Pre-Refinement Baselines and Their Interpretation
 
-The PEWEI embeds a pre-refinement energy datum at every scale and location. No separate estimation step produced these values — they are a structural consequence of the catalytic split mechanism. This section presents what the baselines are (§6.1), one natural interpretation as noise floors (§6.2), and the trade-offs of self-calibration (§6.3).
+The PEWEI exposes current own datums at retained scales and locations. No separate estimation step produces them; their pre-refinement interpretation requires the provenance conditions below. This section presents what the baselines are (§6.1), one natural interpretation as noise floors (§6.2), and the trade-offs of self-calibration (§6.3).
 
 ### 6.1 Frozen Baselines as Datums
 
-A frozen baseline $B$ at region $[l, r)$ records the energy level that accumulated before the region was subdivided. For a fully internal G-node, this is exact: $B = g.\text{own}$ is the total of all observations received at this node while it was terminal, frozen at the moment both children were created (§IDEA M-10.2). For a semi-internal G-node, $B$ is hybrid (§2 note).
+The baseline is current stored own. Immediately after a pristine split, with no later filtering, transfer or renewed receiving phase, it is the pre-split ledger. An internal node restored after absorption need not retain that provenance: own two can become five after receiving a removed child's three and remain five after a zero child is restored. Temporal filters also change own. Internal geometry alone does not certify immutable split-time data.
 
-The baseline is a direct measurement. It is not an estimate, not a model parameter, and not derived from a noise model. It is the literal pre-refinement energy at this scale and location.
+The datum is stored without a separate estimation pass. Exact arithmetic makes it an exact ledger value under its update history, not an expectation or noise parameter. Rounded arithmetic adds its stated numerical qualification.
 
 ### 6.2 Noise-Floor Interpretation
 
-Under an appropriate signal model, the baseline admits interpretation as a noise floor. The reasoning:
+A statistical interpretation needs a stochastic process, exposure times and the rule selecting/splitting the region. Under a fixed-exposure Poisson model, count mean and variance equal the intensity times exposure; an observed adaptive baseline is not itself that expectation, and the standard deviation is the square root of the mean. Stopping and selection change the relevant conditional law. For additive noise, an external variance model is likewise needed.
 
-> Under the null hypothesis that the region $[l, r)$ is spatially uniform, each sub-region should contain energy proportional to its area. The frozen value $B$ is the total measurement consistent with this null hypothesis — it was accumulated before the system could distinguish left from right.
->
-> Any child that exceeded $B$ (via competitive promotion, §IDEA M-11.5) has demonstrated structure beyond the undifferentiated baseline. Any child that failed to exceed $B$ was evicted (§IDEA M-12) — the tree adjudicated it as insufficiently distinguished from the baseline.
+**Counterexamples.** Two equal child totals five/five give child fold ten with zero left-right contrast. A uniform region observed long enough after a split can exceed any fixed positive baseline without acquiring spatial structure. Maintenance can remove a positive child solely to meet its budget. Thus neither positive refinement, competitive promotion nor removal is a noise test.
 
-This interpretation is sound for **intensity-proportional noise regimes** — applications where the noise level scales with the signal (Poisson processes, photon counting, event counting). For such regimes, $B$ is both the expected background and the natural scale for noise variation.
-
-For **additive noise regimes** (Gaussian noise independent of signal level), the baseline $B$ is the total pre-refinement energy, but the noise floor is determined by variance, not by mean intensity. In this regime, $B$ is a valid datum but not directly a noise floor without an additional variance estimate.
-
-For each terminal node $T$ in the PEWEI, there exists a chain of ancestral phase transitions leading back to the root:
+In a complete image, each nonroot terminal has a chain of ancestral transitions to the root. A root terminal has an empty chain; a prefix can omit ancestors. For a visible connected chain with positive baselines:
 
 ```
 Phase transition F₁ at scale 0: baseline B₁
@@ -6788,22 +6731,22 @@ Relative intensity profile of T:
     Against scale 2: I / B₃   (intensity relative to local baseline)
 ```
 
-Each ratio is a scale-specific **relative intensity** measurement for the terminal node's value — how much this terminal's energy exceeds (or falls below) the pre-refinement baseline at each ancestral scale. These are not confidence intervals or p-values; they are deterministic intensity ratios. Converting them to statistical confidence requires a noise model the PEWEI does not supply.
+Each ratio with a positive denominator is a scale-specific **relative intensity** measurement for the terminal node's value — how much this terminal's stored total exceeds (or falls below) each current ancestral own datum. These are not confidence intervals or p-values; they are deterministic intensity ratios. Converting them to statistical confidence requires a noise model the PEWEI does not supply.
 
 ### 6.3 Self-Calibration: Strengths and Limitations
 
 The baselines are produced from the same observations they calibrate, without a separate estimation pass. This has concrete advantages:
 
-- **Exact.** Each baseline is a direct measurement, not a statistical estimate.
+- **Direct.** Each baseline is a stored ledger value, exact only under the arithmetic and provenance premises in §6.1.
 - **Spatially adaptive.** Each region has its own baseline.
 - **Scale-adaptive.** Each level of refinement has its own baseline.
 - **Zero overhead.** No separate calibration pass, no auxiliary data structure.
 
 It also has a structural limitation:
 
-- **Circular.** The same data that determines signal structure also determines the calibration thresholds. The frozen benchmark at scale $k$ was the evidence that justified splitting at scale $k$; the children's energy is then measured against this same value. In standard denoising, noise is estimated from a holdout or from a statistically independent summary (e.g., median absolute deviation of fine-scale coefficients). The PEWEI has no such independence.
+- **Circular.** The observations and selection policy determine the retained geometry and baselines together. A pristine split baseline was accumulated before that split; absorption, renewed receipt and filtering can change it afterwards. Reusing these data as thresholds does not create an independent calibration sample.
 
-The circularity is mitigated by the scale separation that the cascading benchmarks provide — the benchmark at scale $k$ was frozen _before_ the children at scale $k+1$ were measured, so the benchmark is temporally independent of the children's specific values. But the benchmark was determined by the same underlying process generating the children's values. Whether this is sufficient depends on the application's tolerance for self-referential calibration.
+Temporal precedence does not imply statistical independence. For example, conditionally independent counts before and after the split can share a random latent intensity and hence be dependent marginally. A stopping-time split adds selection. Independence, exposure normalization and a calibrated false-positive rule must be supplied by a statistical model; the stored baselines establish none of them.
 
 ---
 
@@ -6815,9 +6758,9 @@ The G-V Graph distributes coding-theoretic content across both trees. The G-Tree
 
 $$\sum_{\text{cells}} 2^{-d_i} = 1$$
 
-Here $d_i$ is contour word length: receiver depth for a terminal, and receiver depth plus one for a semi-internal's virtual missing-half leaf. Plateau depth remains receiver depth. This base-2 Kraft equality is a structural consequence of the completed contour being a complete partition. Every contour mutation (refinement, restoration, eviction) preserves it. The G-Tree is a valid, complete prefix code over the domain at all times.
+Here $d_i$ is contour word length: receiver depth for a terminal, and receiver depth plus one for a semi-internal's virtual missing-half leaf. Plateau depth remains receiver depth. This base-2 Kraft equality is a structural consequence of the completed contour being a complete partition. Every contour mutation (refinement, restoration, eviction) preserves it. The completed contour is a valid, complete prefix code at coherent boundaries.
 
-**Spatial allocation differs from source coding.** Source coding assigns short codewords to frequent symbols — compression. The G-Tree does the inverse: high-intensity regions receive deep cells (long codes, fine spatial resolution), while low-intensity regions receive shallow cells (short codes, coarse resolution). Precision is allocated _toward_ distributional mass, not away from it. The G-Tree is a description code — it represents a distribution, not compresses a message. This framing is conceptual; this document does not formalise a rate-distortion objective or prove optimality in that sense.
+**Spatial allocation differs from source coding.** Source coding assigns short codewords to frequent symbols — compression. The G-Tree's allocation aims in the inverse direction: eligible high-importance receivers can receive deeper cells (long codes, finer resolution). This is a policy direction, not a monotone relation between physical mass and cell depth; missing-half nonrestoration and budget removal are limits. The G-Tree is a description code — it represents a distribution, not compresses a message. This framing is conceptual; this document does not formalise a rate-distortion objective or prove optimality in that sense.
 
 **The V-Tree is the significance ordering.** It ranks the G-Tree's decomposition coefficients by competitive importance. Under §IDEA M-18.1's coherent exact nonnegative additive-mass premises, a positive entry has depth at most $\log_\varphi(1/w_i)+1$; sampling those same masses gives mean depth at most $1+5H/(3\log_2 3)$ (§IDEA M-18.2). The argument controls the full path, not a minimum information gain at every step.
 
@@ -6825,9 +6768,9 @@ Here $d_i$ is contour word length: receiver depth for a terminal, and receiver d
 | ---------------------------- | ----------------------------------------------------- | ------- |
 | Code structure               | Base-2 Kraft equality (contour partition)             | G-Tree  |
 | Code length                  | Completed contour leaf depth $d_i$; not uniformly receiver depth | G-Tree |
-| Allocation direction         | Precision toward mass                | G-Tree  |
+| Allocation direction | Policy aims precision toward eligible importance | G-Tree |
 | Decomposition coefficients   | $g.\text{own}$ at each scale and location             | G-nodes |
-| Significance ordering        | V-Tree depth (competitive rank)                       | V-Tree  |
+| Competitive ordering | V-Tree depth, not numerical rank | V-Tree |
 | Mean sampling depth | $\leq1+5H/(3\log_2 3)$ under §IDEA M-18.2 | V-Tree |
 | Sharp mean coefficient | $5/(3\log_2 3)$; additive one retained | V-Tree |
 | Progressive readout          | Breadth-first V-Tree walk                             | V-Tree  |
@@ -6839,30 +6782,26 @@ The progressive readout traverses V-depth layers. The exact additive depth and m
 
 ## Chapter 8. Relation to Embedded Wavelet Coding
 
-The PEWEI admits a conceptual mapping to the embedded wavelet coding paradigm. The parallels are genuine but not exact — several structural differences exist where the G-V Graph's mechanism is richer than the standard framework.
+The PEWEI shares two structural ideas with embedded multi-resolution coding: parent-child containment across scales and a progressively exposed representation. These are analogies, not a codec equivalence or a compression/distortion bound.
 
-| Embedded coding concept                       | PEWEI parallel                                   | Structural difference                                                                                                                                                           |
-| --------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coefficient tree (parent-child across scales) | G-Tree (dyadic containment)                      | Same structure.                                                                                                                                                                 |
-| Significance ordering across coefficients     | V-Tree depth (competitive ranking)               | V-depth order, with no quantitative rank-approximation guarantee; the entropy bound concerns sampling.                                                                                                                          |
-| Significant coefficient (exceeds threshold)   | Terminal node or promoted phase transition       | G-V threshold is competitive (uncle constraint), not a fixed magnitude test.                                                                                                    |
-| Zerotree (no significant descendants)         | Evicted subtree — contracted, absorbed by parent | G-V decision uses V-Tree depth + structural immunity, not magnitude thresholding.                                                                                               |
-| Significance threshold per pass               | Frozen benchmark $B$ at each phase transition    | **Major difference.** SPIHT uses a single global threshold halved each pass. G-V benchmarks are per-node, per-scale, and spatially adaptive. The G-V system is strictly richer. |
-| Refinement pass (adding precision bits)       | Deeper V-Tree layers (adding finer-scale detail) | Comparable.                                                                                                                                                                     |
-| Progressive bitstream                         | Breadth-first V-Tree walk                        | Comparable.                                                                                                                                                                     |
+| Coding idea | PEWEI mechanism | Qualification |
+| --- | --- | --- |
+| Coefficient hierarchy | G-cell containment | Values are own and subtree ledgers, not orthogonal coefficients |
+| Ordered disclosure | V-depth layers | No quantitative weight-rank guarantee |
+| Omitted detail | Hidden records or removed cells | Hidden records remain in assigned totals; removed positive mass is absorbed |
+| Local context | Current own baselines | No calibrated significance threshold follows |
+| Refinement of a prefix | Newly parent-connected records | A deeper V-layer need not add a deeper G-cell or reduce error |
 
-The structure that standard codecs like SPIHT build through explicit partitioning algorithms, the G-V Graph builds through competition. The significance ordering is maintained dynamically. Subtree-skipping decisions — which regions to leave coarse — are made by the eviction mechanism (§IDEA M-12), which contracts subtrees where observations failed to confirm structure. The PEWEI reads out the result.
-
-The most significant structural difference is in the threshold mechanism. SPIHT's global-halving threshold is uniform across the domain and scale — every coefficient at every location faces the same bar. The G-V Graph's frozen benchmarks are **local**: each region has its own pre-refinement energy datum, and the competitive uncle constraint calibrates promotion thresholds via the specific V-Tree neighbourhood. This locality is both an advantage (spatially adaptive thresholding) and a cost (the ordering is approximate rather than exact).
+Budget maintenance chooses current eligible terminals by V-depth, not a magnitude/noise rejection threshold. The extraction reads the resulting retained structure. A statistical thresholding or bit-allocation rule would be an additional construction with its own model and objective (§11).
 
 ---
 
 ## Chapter 9. Extraction
 
 ```
-function extract_pewei(v_root) → PEWEI:
-    pewei ← new PEWEI()
-    queue ← [v_root]
+function extract_pewei(g_root, v_root) → PEWEI:
+    pewei ← new PEWEI(geometry_version=2, root_total=g_root.sum)
+    queue ← [] if v_root is absent else [v_root]
     depth ← 0
 
     while queue is not empty:
@@ -6878,27 +6817,25 @@ function extract_pewei(v_root) → PEWEI:
                         region = [g.l, g.r),
                         baseline = g.own,
                         total = g.sum,
-                        refinement = g.sum − g.own,
+                        children_total = checked child fold of g,
                         baseline_ratio =
-                            (g.sum − g.own) / g.own if g.own > 0
+                            children_total / g.own if g.own > 0
                             else undefined
                     )
                 else:
                     // Terminal node (zero children)
                     layer.add_terminal(
                         region = [g.l, g.r),
-                        intensity = g.own
+                        intensity = g.sum
                     )
 
             if v is structural:
                 for c in v.children:
                     next_queue.append(c)
 
-        if not layer.is_empty():
-            pewei.add_layer(layer)
-        // Empty layers (structural scaffolding only) are omitted
-        // from the output. Layer indices in the PEWEI correspond
-        // to V-Tree depths but may skip depths where no entries exist.
+        pewei.set_layer(depth, layer)
+        // Preserve empty positions through the last emitted entry.
+        // Trailing empty layers may be trimmed.
 
         queue ← next_queue
         depth ← depth + 1
@@ -6906,9 +6843,9 @@ function extract_pewei(v_root) → PEWEI:
     return pewei
 ```
 
-Cost: $O(L + S)$ where $L$ is the number of V-entries and $S$ the number of V-Structural nodes. Every V-node visited exactly once. Every field read already exists on the node. Derived quantities (refinement and baseline ratio) are $O(1)$ per phase transition node.
+Cost: $O(L+S)$ visits and scalar operations for L V-entries and S structural V-nodes, plus output and carrier-arithmetic cost. Each V-node is visited once. The child fold and ratio use boundedly many scalar operations per transition; large-carrier arithmetic need not be constant time.
 
-Layers are indexed by V-Tree depth. The V-root is typically structural (after the first split), so depth 0 produces no entries — the first non-empty layer is typically depth 1. Empty layers are omitted from the output sequence to avoid confusing consumers with leading blanks.
+Layers are indexed by V-Tree depth. The V-root is typically structural (after the first split), so depth 0 produces no entries — the first non-empty layer is typically depth 1. Leading/interior empty positions are preserved so indices remain V-depths; only trailing empty layers may be omitted. Extraction also captures the root's actual tracked sum for the private bound path. Its binding includes root_total, geometry, cutoff and the existing record identities; the scalar wire form does not carry that evidence.
 
 ---
 
@@ -6918,7 +6855,7 @@ Given the first $k$ layers of a PEWEI, reconstruct the signal over $[0, 2^N)$.
 
 ### 10.1 The Additive Property
 
-Reconstruction is **additive across scales, not replacement.** Each transition's baseline ($g.\text{own}$) is a uniform background layer over its region. Children add finer-scale structure on top of that background — they do not replace it. The baseline is real energy (observations received before the node split) that must persist through all finer scales.
+Reconstruction is **additive across scales, not replacement.** Each transition's baseline ($g.\text{own}$) is a uniform background layer over its region. Children add finer-scale structure on top of that background — they do not replace it. The baseline is current own mass, including any absorbed or filtered contributions, that must persist through finer reconstruction.
 
 G-I1 gives the accounting identity in the exact additive model:
 
@@ -6929,7 +6866,7 @@ For reconstruction this means:
 - **Expanded** (G-children visible at the truncation depth): partition the baseline between the children's regions. Children contribute their own values recursively. In exact arithmetic, total = baseline + Σ children = $g.\text{sum}$ by G-I1.
 - **Truncated** (G-children not visible): contribute the stored total directly. In exact arithmetic, total = $g.\text{sum}$.
 
-Both cases conserve represented integer energy when the partition satisfies RC-I1 and all totals are representable. IEEE pro-rating, subtraction and folding can round, so bitwise equality of the two totals is not promised. The baseline partition approximates a uniform distribution within the region because the ancestor's observations arrived before the region was spatially distinguished; range queries use the same spatial assumption (§IDEA M-5.5.2).
+Both cases conserve represented integer energy when the partition satisfies RC-I1 and all totals are representable. IEEE pro-rating, subtraction and folding can round, so bitwise equality of the two totals is not promised. Uniform background partition is a model for unknown positions within the retained support. It is not justified by assuming all current own arrived before a pristine split; absorption and missing-half receipt can also contribute. Spatial range pro-ration uses the same model (§IDEA M-5.5.2).
 
 ### 10.2 Why Replacement Is Wrong
 
@@ -6949,75 +6886,16 @@ The root's pre-split energy was real measurement that does not vanish when child
 
 ### 10.3 Algorithm
 
-**Region lookup.** Before reconstruction, build a lookup table mapping each region to its PEWEI node (transition or terminal). Dyadic intervals are uniquely identified by their endpoints, so the mapping is unambiguous. The table supports:
+Build the current visible region lookup through inclusive max_layer. Let a descent state be $(C,a,t)$: region, inherited ancestor background, and assigned subtree total. Start with the domain, zero background and root_total. A visible record's total must agree with the assigned total under the applicable validation policy.
 
-- `get(region)` — return the PEWEI node at this region, or null if absent.
-- `contains(region)` — membership test.
-- `total(region)` — return the node's total energy ($g.\text{sum}$ for transitions, $g.\text{own}$ for terminals).
+1. With no visible record, a terminal, or a transition with no immediate child visible, emit a+t on C. A deeper orphan behind a missing record is not placed.
+2. Otherwise partition a+b between the two geometric halves, where b is the visible transition baseline.
+3. With both children visible, recurse with their own stored totals and respective background shares.
+4. With exactly one visible child of total u, recurse there; emit the other background share plus the checked remainder t−b−u on the missing half.
 
-```
-function reconstruct(pewei, max_layer) → list of spans over [0, 2^N):
-    lookup ← build region → node map from pewei.layers[0..max_layer]
-    spans ← []
-    descend(lookup, root_region, accumulated=0, spans)
-    return spans
+The whole-domain total is an assigned amount, not an extra baseline. Starting the old background accumulator at root_total while also adding a visible root would double-count it. Rootless and zero-entry prefixes instead emit one coarse span carrying root_total.
 
-function descend(lookup, region, accumulated, spans):
-    // accumulated = sum of all ancestral baselines, pro-rated to this region.
-    // This is the uniform background contributed by every ancestor
-    // that has already been "opened" (expanded) by the reconstruction.
-
-    node ← lookup.get(region)
-
-    if node is None:
-        // Gap: no PEWEI node covers this region at or above max_layer.
-        // Output the accumulated ancestral background.
-        spans.append(region, accumulated)
-        return
-
-    if node is terminal:
-        spans.append(region, accumulated + node.intensity)
-        return
-
-    if node is transition:
-        mid ← midpoint(region)
-        left_region ← [region.l, mid)
-        right_region ← [mid, region.r)
-
-        left_visible  ← lookup.contains(left_region)
-        right_visible ← lookup.contains(right_region)
-
-        if left_visible or right_visible:
-            // Partition the inherited background by geometry.
-            total_bg ← accumulated + node.baseline
-            (left_bg, right_bg) ← partition_half(total_bg)
-
-        if left_visible and right_visible:
-            // Both children available — descend into each.
-            descend(lookup, left_region,  left_bg, spans)
-            descend(lookup, right_region, right_bg, spans)
-
-        else if left_visible and not right_visible:
-            // Left child known, right child truncated.
-            // Right gets the remainder: total − baseline − left.total,
-            // plus its share of ancestral background.
-            descend(lookup, left_region, left_bg, spans)
-            right_energy ← node.total − node.baseline − lookup.total(left_region)
-            spans.append(right_region, right_bg + right_energy)
-
-        else if right_visible and not left_visible:
-            // Symmetric to above.
-            left_energy ← node.total − node.baseline − lookup.total(right_region)
-            spans.append(left_region, left_bg + left_energy)
-            descend(lookup, right_region, right_bg, spans)
-
-        else:
-            // Fully truncated: no children visible at max_layer.
-            // Use the transition's total, which includes everything below.
-            spans.append(region, accumulated + node.total)
-```
-
-Cost: $O(V + K)$ where $V$ is the number of visible PEWEI nodes (those at layers $\leq$ max_layer) and $K$ is the number of output spans. Each PEWEI node is visited at most once via the lookup. Gap regions are visited at most once each.
+Charge validation, lookup construction and output separately. A balanced ordered lookup has logarithmic lookup cost; a linear reconstruction claim requires an appropriate indexed traversal, not merely naming a map. Every placed record is visited once and every emitted span costs output work.
 
 ### 10.4 Validity Conditions
 
@@ -7029,77 +6907,55 @@ $$
 l+r=b.
 $$
 
-An image is additive-consistent when each both-visible transition's stored total equals its baseline plus both child totals in realised addition. For an additive-consistent nonnegative integer image with representable totals, successful reconstruction conserves represented mass through expansion and truncation. Validation checks the both-visible additive identity for carriers declaring exact realised addition; for rounded or undeclared carriers it checks subtraction availability without certifying that identity.
+An image is **additive-consistent** when a visible root record's total equals root_total and each both-visible transition's stored total equals its baseline plus both child totals in realised addition. Reconstruction additionally validates nonnegative residuals and representability. In the exact nonnegative integer scope, these conditions and RC-I1 imply conservation through expansion and truncation. For rounded or undeclared carriers, subtraction availability alone does not certify these additive identities.
 
-**Argument.** Both-visible expansion partitions the background and adds the children’s contributions. One-visible expansion uses the corresponding background part and the checked hidden-child remainder. Neither-visible expansion emits the accumulated background and stored total. Induction over the reconstruction tree gives conservation.
+**Argument.** Each descent state emits total $a+t$. In a two-child branch, conservation follows from $a+b+t_l+t_r=a+t$; in a one-child branch from $a+b+u+(t-b-u)=a+t$. The initial inherited mass is zero and initial total is root_total; a visible root supplies the same total by the required equality. Nonnegative validated remainders and RC-I1 give covering spans. Induction proves every prefix conserves root_total in this exact scope.
 
-**Falsifiers.** Duplicating `floor(b/2)` for odd `b`; using the wrong geometric half in a one-visible branch; unchecked overflow; or accepting inconsistent image totals as valid for a carrier declaring exact realised addition.
+**Falsifiers.** Duplicating `floor(b/2)` for odd b; using the wrong geometric half in a one-visible branch; unchecked overflow; or accepting inconsistent image totals. In particular, header seven with root total ten, baseline two and children three and five fails root/header equality despite local additivity. Header five with root total ten, own two and sole child three fails the same equality despite visible own sum five; without it the complete check would leave hidden remainder five.
 
 A caller-built image lies outside A-I1: it has no stored-part history that proves bounded folds. Its own geometry and arithmetic must report unrepresentable results. Partition halving is likewise outside A-I1.
 
-**When is reconstruction valid?** A full detached-image reconstruction validates the complete image; a depth-limited graph-backed path validates the requested prefix and does not rely on deeper layers. The root entry supplies the represented total when visible. RC-I1 prevents integer mass loss from halving; IEEE subtraction, pro-rating and folding can still change emitted scalar bits. A scalar image contains no numerical history certificate, so a negative residual in a nonnegative rounded domain is refused by detached reconstruction. A graph-backed path with matching private evidence silently clamps only certified rounding noise and refuses a residual beyond its bound. Signed domains retain the computed residual, including a negative one. Geometry validation alone never supplies a rounding certificate.
+**Completeness and validation.** v_depth_limit=None declares complete extraction; Some(k) allows omitted entries beyond inclusive V-depth k. A later reconstruction cutoff does not change this declaration. A complete nonempty image includes the root record and each nonroot record's parent. In the exact nonnegative scope, its visible-own fold must equal root_total. With nonnegative hidden remainders, parent closure makes the root equal that fold plus all hidden remainders; equality forces them to zero, including the sole-child case. A complete root total ten, baseline two and sole visible child three is therefore rejected. The same positive hidden remainder can be legitimate in a partial image. No mask distinguishes an absent child from an omitted zero subtree.
 
-| Condition                                                                       | Consequence                                                                                                           |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| G-root's entry visible at max_layer                                             | Every coordinate covered; emitted scalar totals follow the pro-rating and arithmetic qualifications above. |
-| G-root's entry NOT visible, but descendant entries collectively tile the domain | **Not handled.** The descent hits the gap case at the root, outputs 0 for the entire domain, ignoring deeper entries. |
-| G-root's entry NOT visible, partial coverage                                    | Energy underestimated. Missing regions output 0.                                                                      |
+A present root record agrees with the header by copy identity. Geometry and checked arithmetic remain required; private rounded evidence must bind to the header as well as records. A rootless prefix with total 103 emits 103 even when its visible descendants sum differently. Those descendants remain unplaced until their ancestor chain appears.
 
-In typical trees, the G-root's entry sits at V-depth 1 (a child of the structural V-root), so max_layer ≥ 1 suffices for full conservation.
+**Complete-image numerical validation.** Validation has three outcomes: valid, invalid and indeterminate. Where addition is declared exact, a representable checked layer fold must equal root_total; an unrepresentable reference-fold intermediate is indeterminate for every carrier. For rounded carriers, compare that fold with the stored root using the existing bound snapshot, tracked radii and applicable arithmetic-history evidence. With usable evidence, equal centers or overlapping certified enclosures satisfy the rounded compatibility check; certified disagreement is invalid; unavailable or inconclusive evidence is indeterminate. An independent geometry or copy-identity failure still invalidates the image; failure of the diagnostic reference fold makes that numerical assessment indeterminate, without changing existing local arithmetic refusals. Rounded compatibility proves neither equality of exact underlying totals nor bitwise conservation of a refined reconstruction.
 
-> **Design note.** The top-down algorithm cannot exploit a grandchild entry when its parent entry is missing. This is analogous to progressive coding: skipping a parent coefficient makes its children's context invalid. The PEWEI's progressive structure means you cannot skip the middle of the ancestry chain. This is a consequence of the additive property — the parent's baseline is part of the children's reconstruction — not a deficiency.
+The bound comparison folds transition baselines as represented leaves and terminal totals with their stored evidence, in the same order as try_visible_energy; the root remains its stored tracked aggregate. Neither side is manufactured as a zero-error aggregate. A scalar image has no private evidence for this rounded sum relation: equal scalar bits alone do not turn its indeterminate comparison into a certified one. Indeterminate means no established mismatch and no established numerical compatibility; reconstruction of such an image requires the caller's explicit acceptance of indeterminacy and remains subject to existing arithmetic guards, without a conservation certificate. Public validation of a complete f32 or f64 image can never return valid: bound images are crate-internal and graph reconstruction returns spans, not their numerical report. Indeterminate includes gross disagreement: with matching root/header ten, baseline two, children_total eight and sole child three, the complete scalar floating image is indeterminate. The same payload declared partial is valid if its structural guards pass, because no numerical assessment is required; that status proves no equality of its totals. A complete image with no records and a header unequal to zero is structurally invalid for every carrier.
+
+The image interface is assess_validity(), returning the three distinct outcomes rather than a binary Result; the old validate() method is removed. require_valid accepts only Valid; accept_valid_or_indeterminate explicitly accepts either non-invalid outcome. Reconstruction requires a ValidationAcceptance argument with that same choice and reassesses the image it consumes. Stored-image loading makes the latter choice explicitly: it accepts Valid and Indeterminate and refuses Invalid; a loaded image is not thereby certified valid.
+
+**Counterexample to literal rounded equality.** Binary64 root own $A=2^{53}$ and two unit children give stored root $A+(1+1)=A+2$, but the visible layer fold $(A+1)+1=A$. A coherent complete extraction is not invalidated by that rounding difference: usable enclosures certify compatibility, otherwise the result is indeterminate. Neither changing the header nor declaring the image partial is permitted as a substitute for this assessment.
+
+A scalar image has no private arithmetic certificate. Detached nonnegative reconstruction refuses a negative residual; a graph-backed path clamps only certified rounding noise under its existing bound policy. Rounded output need not sum bitwise to root_total. Signed results retain their existing arithmetic semantics outside the positivity theorem.
+
+> **Design note.** A visible grandchild behind a hidden parent remains unplaced. The header now supplies a correct coarse total while placement waits; it does not invent the missing parent's baseline.
 
 ### 10.5 Properties at Valid Truncation Points
 
-At each valid truncation point (G-root's entry visible):
+At every reconstruction cutoff of an accepted image, within the stated arithmetic scope:
 
 - The domain is tiled without geometric gaps or overlaps; RC-I1 conserves representable integer mass while allowing an odd-unit spatial asymmetry, and IEEE pro-rating remains rounded.
-- The spatial distribution reflects all structure confirmed through the visible layers.
-- Unresolved regions carry their parent's total, pro-rated uniformly — the best estimate available at the truncated resolution.
-- Adding the next layer refines the estimate by splitting coarse spans into sub-regions with confirmed structure, while preserving ancestral baselines as background.
+- The spatial distribution uses parent-connected visible records; an orphan's recorded location does not yet affect it.
+- Unresolved regions carry assigned totals; uniform background partition is a model, not an optimality theorem.
+- Adding a layer can activate subdivisions while preserving ancestral own as background; no improvement under an unspecified error measure follows.
 - Spatial distribution **within** a region is approximate: baselines are pro-rated uniformly, regardless of whether the original observations were spatially uniform within the region. For semi-internal nodes whose baseline includes absorbed and directed energy (§2 note), this pro-rating is a model assumption, not an exact decomposition.
 
 ---
 
 ## Chapter 11. Denoising From the PEWEI
 
-Each phase transition node provides a potential denoising context for its descendants. This section is a **preliminary sketch** — the specific shrinkage function, threshold derivation, and cascade semantics require further development.
+Each transition provides a possible denoising context, not a calibrated noise estimate. **OPEN-DENOISING** comprises the process/exposure model, selection conditioning, threshold, treatment of zero baselines, cascade order, and consistency of the resulting image. No denoising operation is specified.
 
-> _Stub sketch._ `apply_shrinkage(intensity, baseline)` applies a
-> soft-threshold shrinkage estimator. For example, standard wavelet
-> shrinkage:
->
-> $$\text{shrink}(I, B) = \text{sign}(I - B) \cdot \max(|I - B| - \lambda,\thinspace 0) + B$$
->
-> where $\lambda$ is a threshold derived from the baseline $B$ **under
-> a specific noise model.** The derivation of $\lambda$ from $B$ is
-> the central open question — standard choices (universal threshold
-> $\lambda = \sigma\sqrt{2 \log n}$, BayesShrink $\lambda = \sigma^2/\sigma_{\text{signal}}$)
-> require a noise variance estimate, which the PEWEI does not directly
-> supply. The baseline $B$ provides the mean pre-refinement energy; converting
-> this to a variance requires a noise model (e.g., Poisson: $\sigma^2 = B$;
-> Gaussian: $\sigma^2$ must be estimated separately).
+For nonnegative scalar I and B and a chosen $\lambda\geq0$, the illustrative map
+$$\operatorname{shrink}(I,B)=B+\operatorname{sign}(I-B)\max(\lvert I-B\rvert-\lambda,0)$$
+moves I toward B. It can increase I: $I=2$, $B=5$, $\lambda=1$ gives three. Neither B nor a ratio to B supplies the missing variance or exposure estimate (§6.2). Any ratio requires a positive denominator and supported division.
 
-```
-function denoise(pewei, aggressive_threshold):
-    for each terminal node T in pewei:
-        ancestors ← chain of phase transition ancestors of T
+Changing one terminal intensity without changing enclosing totals produces an inconsistent image. For root own ten and terminal totals fifteen and eight, the total is thirty-three; changing fifteen to twelve requires a new total thirty and child fold twenty. Retaining root_total thirty-three would not conserve the transformed ledger.
 
-        for F in ancestors (coarsest to finest):
-            local_ratio ← T.intensity / F.baseline
+A candidate transform on a complete exact image therefore needs a declared output measure, nonnegative representable changed own parts, refolded subtree totals and child folds, refreshed ratios and a matching new root_total. Preserving the original total would additionally require an explicit redistribution rule. On a partial image, hidden own parts prevent that full refold; a method must specify their treatment or refuse, rather than silently treating them as zero. Rounded arithmetic and bound-snapshot rebinding require their own validity argument.
 
-            if local_ratio < aggressive_threshold:
-                T.intensity ← apply_shrinkage(T.intensity, F.baseline)
-
-    // Open question: should shrinkage at scale k feed into
-    // shrinkage at scale k+1 (cascade filter), or should each
-    // scale apply independently to the original intensity?
-    // Cascade: order-dependent, progressive smoothing.
-    // Independent: order-independent, each scale decides alone.
-    // The choice affects denoising quality for nested transitions.
-```
-
-The key structural advantage: the baselines are spatially and scale-adaptive without a separate estimation pass. The key structural limitation: they are not statistically independent of the signal they calibrate (§6.3).
+The local baseline data are available without another estimation pass. Whether they improve a chosen loss under a stated statistical model remains open.
 
 ---
 
@@ -7109,7 +6965,7 @@ The key structural advantage: the baselines are spatially and scale-adaptive wit
 
 This conservation statement concerns represented leaves and exact arithmetic. Conserving integer partition preserves the represented scalar total for a valid image with a representable total; rounded reconstruction may change the emitted floating scalar total. A detached image has no history certificate merely by satisfying geometry validation.
 
-At every valid truncation depth (§10.4 — the G-root's entry is visible), reconstruction covers the domain. Integer pro-rating truncates the first share, but RC-I1 assigns the exact remainder to the second, conserving represented nonnegative integer mass for valid images with representable totals. IEEE subtraction, pro-rating and refolding round, so emitted floating scalar totals need not equal the represented root center bit for bit. A certified nonnegative clamp can increase the represented sum by the magnitude clamped; ordinary pro-rating and summation roundoff are separate. Coarsening loses distributional detail.
+At every cutoff (§10.4), including an absent root record, reconstruction covers the domain from the independent root_total. Integer pro-rating truncates the first share, but RC-I1 assigns the exact remainder to the second, conserving represented nonnegative integer mass for valid images with representable totals. IEEE subtraction, pro-rating and refolding round, so emitted floating scalar totals need not equal the represented root center bit for bit. A certified nonnegative clamp can increase the represented sum by the magnitude clamped; ordinary pro-rating and summation roundoff are separate. Coarsening loses distributional detail.
 
 The algorithm's distinction between baselines and totals prevents
 double-counting of visible structure. It does not erase floating
@@ -7118,7 +6974,7 @@ negative rounded residual.
 
 ### 12.2 Scale-Adaptive Pre-Refinement Baselines
 
-The phase transition nodes provide spatially-varying, scale-varying pre-refinement energy datums without a separate estimation step. Each datum is a direct measurement. Under appropriate noise models (§6.2), these datums serve as self-calibrating noise floors. The interpretation requires a noise model; the datums themselves are unconditional.
+The phase transition nodes expose current own values without a separate estimation pass. Pristine pre-refinement provenance needs §6.1's conditions. Using these values for noise calibration additionally needs the process, exposure and selection model of §6.2.
 
 ### 12.3 Competitive Ordering and Sampling Depth
 
@@ -7126,26 +6982,25 @@ Under §IDEA M-18.2's coherent exact nonnegative additive-mass premises, samplin
 
 ### 12.4 Adaptive Basis
 
-The decomposition adapts to the signal. Regions of complexity have deep decomposition. Regions of uniformity have coarse representation. The sparsity pattern was determined by competitive observation, not by a fixed transform.
+The decomposition adapts through observation, eligibility, competition and maintenance, not a fixed transform. High mass need not mean contrast: equal child totals five/five have positive child fold and zero contrast (§6.2). The retained sparsity pattern is policy-dependent.
 
 ### 12.5 Dynamic Origin, Static Output
 
-The PEWEI is a static snapshot of a dynamic process. The same G-V Graph extracted at different moments yields different PEWEIs — each reflecting the graph's state of knowledge at the time of extraction. Under sustained observation of a region without net contraction, more observations produce more detail, higher baseline ratios, and deeper phase transitions. Under attenuation or eviction, detail is actively removed and the PEWEI contracts. Under amplification, existing detail is reinforced — baseline ratios grow and phase transitions deepen without new observations. Under annihilation, detail is erased — the PEWEI collapses toward a single layer until re-accumulation. The image develops under the balance of observation and temporal scaling, like a photograph under varying exposure.
+The PEWEI is a static snapshot of a dynamic process. Extracting at different moments can change values, geometry and V-depth layers. More observations do not force refinement or a rising baseline ratio: a missing half can stay coarse, and receiving mass may increase B instead of R. Common positive exact scaling leaves R/B unchanged; selective scaling can change it. Scaling alone preserves cells, even when values become zero; required repair and maintenance can separately change topology. The image develops under observation and temporal policy, like a photograph under varying exposure.
 
 ### 12.6 Completeness
 
 The PEWEI contains:
 
-| Component                          | Where in the PEWEI                           | Standard pipeline equivalent                        |
-| ---------------------------------- | -------------------------------------------- | --------------------------------------------------- |
-| Multi-resolution signal estimate   | G-Tree sums on all nodes                     | Wavelet coefficients                                |
-| Approximate significance ordering  | V-Tree layer assignment                      | SPIHT partitioning output (approximately)           |
-| Pre-refinement baselines per scale | Frozen baselines ($g.\text{own}$)            | Separate noise estimation pass (with caveats, §6.3) |
-| Truncation quality                 | V-layer prefix; no error ratio established   | Rate-distortion optimisation (approximately)        |
-| Sparsity structure                 | Terminal vs. phase transition classification | Zerotree / significance maps (conceptually)         |
+| Component | Representation | Scope |
+| --- | --- | --- |
+| Whole-domain assigned total | root_total | Independent of the layer prefix |
+| Retained multi-resolution ledger | Regions, baselines and subtree totals | Uniform placement of coarse mass is a model |
+| Competitive ordering | V-depth layer positions | Sampling-depth theorem is not a rank guarantee |
+| Current own datums | Transition baselines | Pristine provenance and calibration require §6 |
+| Retained topology | Terminal/transition regions | Complete images determine G geometry; prefixes may hide ancestry |
 
-All five components are read from existing fields. The extraction cost is one tree traversal. The qualifiers in the right column reflect the structural differences developed in §§5, 6, and 8 — the PEWEI's mechanisms are richer and more adaptive than their standard counterparts, but the correspondence is structural and approximate rather than algebraic and exact.
-
+These fields are copied or derived in one traversal. A truncation-quality guarantee is not another stored component; it requires a specified error criterion and proof.
 ---
 
 ## Chapter 13. The Name
@@ -7158,11 +7013,11 @@ cost of probabilistic routing in that model. Finite nonnegative rounded
 governance orders represented-leaf keys exactly, but rounded scalar
 sampling probabilities do not inherit an exact depth guarantee.
 
-**Wavelet.** The G-Tree is an adaptive multi-resolution decomposition. Pre-refinement values serve as scaling-like coefficients. Children's sum asymmetries serve as detail-like coefficients. Pre-refinement baselines cascade approximately across scales as quantisation contexts. The parallel is structural — richer than a standard wavelet basis (§5) but recognisably in the same family.
+**Wavelet.** The G-Tree is an adaptive multi-resolution decomposition. Current own supplies scaling-like data, and children's sum asymmetry supplies a detail-like contrast under supported subtraction. The parallel is structural, not an algebraic wavelet basis (§5).
 
-**Exposure.** Every value is accumulated measurement. The frozen baselines record the energy level at which the competitive mechanism confirmed sub-scale structure — the threshold at which the region graduated from "undifferentiated" to "resolved." The image develops under progressive measurement as a photograph develops under light.
+**Exposure.** Own records accumulated measurement under its actual receiving, absorption and filtering history. A pristine baseline records the value at a split; the format does not record exposure duration or certify signal discovery. The image develops under progressive measurement as a photograph develops under light.
 
-**Image.** A static reading of a living structure. A snapshot. A record of the tree's state of knowledge at one moment, encoding both what was measured and the history of how the measurement process resolved structure.
+**Image.** A static reading of a living structure. A snapshot. A record of current stored measurement and retained resolution, with the provenance limits in §6.
 
 # Multi-dimensional directions
 
