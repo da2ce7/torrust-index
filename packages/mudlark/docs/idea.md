@@ -3290,9 +3290,11 @@ P2 and P3 alone do not suffice. Let aggregation be minimum, with ground zero, an
 
 ## Chapter 11. V-Tree Rebalancing
 
-When an observation causes an entry's importance to exceed every one of its uncles, the V-Tree must restructure to restore V-I3. This chapter specifies the rebalancing machinery: the violation work queue that mediates between detection and resolution (§11.1), the detection function and four resolution primitives (§§11.2–11.6), the dispatch logic that selects and composes them (§§11.7–11.10), and the correctness arguments that guarantee every violation is found and every rebalance terminates (§§11.11–11.13).
+When an observation causes an entry's importance to exceed every one of its uncles, the V-Tree must restructure to restore V-I3. This chapter specifies the rebalancing machinery: the violation work queue that mediates between detection and resolution (§11.1), the detection function and four resolution primitives (§§11.2–11.6), the dispatch logic that selects and composes them (§§11.7–11.10), and the coverage and conditional stopping arguments (§§11.11–11.13). Closure of the complete implementation under the mathematical repair model remains an explicit proof obligation.
 
-> _Organisational note._ §11.1 defines the **violation work queue** — the graph-level communication channel between violation detection and resolution. §§11.2–11.6 define the **primitives**: what a violation is and the four operations that resolve one. §§11.7–11.10 define the **orchestration**: the decision table, the rebalance loop, the resolve function, and the escalation mechanism that prevents cycles. §§11.11–11.13 establish **correctness**: exhaustive side-effect tracking, the complete catalogue of violation sources, and the termination proof.
+Primitive calls in this chapter include current folds, cached child values and the complete scheduling obligations of §11.12. The displayed rewrites show topology; the listed local push calls do not exempt new or reparented nodes, changed path dependencies or residual targets from that catalogue.
+
+> _Organisational note._ §11.1 defines the **violation work queue** — the graph-level communication channel between violation detection and resolution. §§11.2–11.6 define the **primitives**: what a violation is and the four operations that resolve one. §§11.7–11.10 define the **orchestration**: the decision table, the rebalance loop, the resolve function, and the escalation mechanism that prevents cycles. §§11.11–11.13 establish **correctness**: exhaustive side-effect tracking, the complete catalogue of violation sources, and the conditional termination proof.
 
 ---
 
@@ -3308,7 +3310,7 @@ The queue is a field of the graph object:
 | ----------------- | ---------------------------- | ------------- |
 | `violation_queue` | Collection of V-node handles | Empty         |
 
-The element type is a handle (pointer, index, or arena key) to a V-node — either a V-Entry or a V-Structural node. Handles may reference nodes that have been destroyed since they were enqueued; the drain loop guards against this with `slot_occupied` (§11.8).
+The element type is a handle (pointer, index, or arena key) to a V-node — either a V-Entry or a V-Structural node. A queued slot is a request to examine its current occupant, not proof that the original node still exists. On pop, an empty slot is discarded; an occupied slot is read afresh and its current predicate checked (§11.8). Occupancy alone does not establish historical identity.
 
 #### 11.1.2 Interface
 
@@ -3320,15 +3322,15 @@ The element type is a handle (pointer, index, or arena key) to a V-node — eith
 
 **Duplicate tolerance.** The same V-node may be pushed multiple times — by different push functions, by the same push function in different contexts, or by overlapping ancestor walks. The drain loop (§11.8) filters duplicates and stale entries: `is_violated` (§11.2) is re-checked before acting, so redundant pushes are harmless no-ops at resolution time.
 
-**Pop order.** Any pop order is correct. The `is_violated` re-check makes order irrelevant for correctness — every popped node is verified before resolution, filtering entries that were stale at pop time or resolved by a prior iteration. A simple list with last-in-first-out pop is sufficient. No priority queue is required.
+**Pop order.** The conditional stopping model in §11.13 permits any selection of a currently violated candidate. Complete producer coverage and preserved pending work are separate requirements; a recheck alone proves neither. A list with last-in-first-out pop suffices under those premises. Pop order may change the resulting tree and cost.
 
-A deepest-first heuristic — resolving violations at greater V-depth before shallower ones — prevents higher-level restructurings from disturbing lower-level corrections. This can reduce the number of stale queue entries but does not affect correctness. With LIFO pop and the ancestor-walk push order (Step 3 of §8.2, which pushes from entry to root), the shallowest violations are popped first — the opposite of deepest-first. Where ordering matters for performance, an explicit depth-keyed priority queue may be used.
+A deepest-first heuristic resolves violations at greater V-depth before shallower ones; later higher-level restructurings can still disturb lower-level corrections. This can reduce the number of stale queue entries but does not affect correctness. With LIFO pop and the ancestor-walk push order (Step 3 of §8.2, which pushes from entry to root), the shallowest violations are popped first — the opposite of deepest-first. Where ordering matters for performance, an explicit depth-keyed priority queue may be used.
 
 #### 11.1.3 Lifecycle Invariant
 
-**Q-I1 (Boundary Emptiness).** On a valid tree within the applicable stopping theorem’s scope, a public operation entered after successful initialization or a successful prior drain has an empty queue, and successful completion leaves the queue empty after all required drains. A failed drain, including structural failure under V-K4, does not establish this boundary invariant. If the commit ends on that failure, the graph is interrupted and its guard remains armed; a later mutation proceeds only if certification of the usable-graph requirements succeeds, and otherwise refuses (M-I1, §17.4).
+**Q-I1 (Boundary Emptiness, nonnegative completed drains).** On a valid tree within the applicable stopping theorem's scope, initialization and a completed drain establish an empty queue, and successful completion of all required drains preserves that boundary. Signed diagnostic completion is a different normal return: the iteration ceiling can leave violated candidates queued, and the owner can still publish ready storage. Q-I1 and governance do not follow from ready ownership in that regime. Structural failure or interruption leaves the guard armed; the selected interface then refuses ordinary mutations (§17.4).
 
-Public mutations include observation (§8.2), decay (§14.4), bulk insertion and limit setting (§7.4). Q-I1 is maintained by the following protocol:
+Public mutations include observation (§8.2), decay (§14.4), bulk insertion, limit setting (§7.4) and explicit maintenance (`GraphOwner::maintain`). Q-I1 is maintained by the following protocol:
 
 - **Population.** The queue is populated during the interior of a public operation by the push functions (§11.11) and by ancestor violation walks (§8.2 Step 3, §12.5 Steps 7 and 8), or by the full decay scan (§14.4 Phase 3).
 - **Drainage.** The queue is drained by `rebalance()` (§11.8) after observation or decay writes and during every required maintenance removal (§12.6).
@@ -3336,34 +3338,13 @@ Public mutations include observation (§8.2), decay (§14.4), bulk insertion and
 
 Q-I1 follows on successful paths from complete scheduling and successful drains at each required boundary. The stopping guarantees have the exact or selected finite nonnegative rounded premises stated in §11.13. Structural validity, the relevant arithmetic premises and complete coverage are required; a failure return with work left is not a successful boundary, and merely discarding work cannot establish Q-I1.
 
-An observation drains its initial changes before maintenance. Each maintenance removal may enqueue further candidates and completes its own repair before the next selection. Decay likewise drains its value changes and completes any required maintenance before ready publication. An inner observation in bulk insertion establishes its next size boundary without disarming the outer guard. Q-I1 holds only at a successful outer boundary under its stated premises.
+An observation attempts repair of its initial changes before maintenance, and each required removal attempts its associated repair before the next selection. A signed diagnostic stop may preserve pending work across these attempts and across ready boundaries. Explicit maintenance retries repair when a target is present and pending work or excess nodes require it; without a target it returns without such work. An inner observation in bulk insertion establishes its next size boundary without disarming the outer guard. Q-I1 holds only under its nonnegative completed-drain premises.
 
 #### 11.1.4 Population Discipline
 
-Outside the selected IEEE specialization below, the queue is populated by two mechanisms:
+§11.12 is the controlling coverage catalogue in every value regime. Ancestor walks include off-path nephews; structural producers retain changed child groups and reparented nodes. The helpers in §11.11 implement portions of this catalogue, not alternative sufficient rules. Preserve existing pending work through a producer and requeue a still-violated live target after resolution (§11.8).
 
-**Ancestor violation walks.** A walk from a V-node to the V-root, checking `is_violated` (§11.2) at each level and pushing violators. Three sites use this mechanism; decay uses a complete scan instead:
-
-| Site          | Trigger                                                              | Walk starts at                 |
-| ------------- | -------------------------------------------------------------------- | ------------------------------ |
-| §8.2 Step 3   | Importance increase from observation                                 | The receiving entry            |
-| §10.1         | V-sum increase from non-idempotent split ($\nu \oplus \nu \neq \nu$) | The split parent `p`           |
-| §12.5 Steps 7 and 8 | Importance increase from removal absorption | The absorbing G-parent's entry and changed uncle neighborhoods |
-| §14.4 Phase 3 (full scan, not an ancestor walk) | Importance change from temporal scaling | Every V node under the applicable predicate |
-
-**Push functions (§11.11).** Context-specific functions that check bounded neighbourhoods for side-effect violations created by structural changes. Each push function is called immediately after the structural operation that may have created the violations. The push functions are:
-
-| Function                                       | Context                       | Checks                                        |
-| ---------------------------------------------- | ----------------------------- | --------------------------------------------- |
-| `push_side_effect_violations` (§11.11.1)       | Contraction or promotion      | Grandchildren of restructured node            |
-| `push_promoted_violations` (§11.11.1)          | Any child-set change          | Children of restructured node                 |
-| `push_contraction_child_violations` (§11.11.1) | Contraction during resolve    | Children of contracted node, excluding target |
-| `push_leaf_removal_violations` (§11.11.3)      | V-entry removal               | Siblings' children at each ancestor level     |
-| `push_collapse_violations` (§11.11.3)          | 2-node collapse after removal | Children of surviving sibling                 |
-| `push_remaining_sibling_violations` (§11.11.3) | 3→2 transition after removal  | Remaining siblings' children                  |
-| `push_cousin_violations` (§11.11.3)            | 2-node collapse after removal | Cousins' children at grandparent level        |
-
-For the finite nonnegative rounded branch, establishment/bulk scans, covered mutation producers and the residual popped-candidate return guard also populate the queue as required by §11.1.6. Outside that specialization, no other code path may push to the queue. The population discipline ensures that every violation that can exist after a structural change or importance update is discovered and enqueued before the next `rebalance()` call.
+Candidate enumeration follows coherent folds and cached child values. A policy may omit a candidate only when it establishes that candidate's predicate is satisfied or unchanged. The pseudocode predicate `may_need_repair` includes a violation and any comparison whose satisfaction is not yet established; the drain resolves the policy's comparison before choosing a rewrite. A producer lacking the catalogue's coverage requires a complete scan. Finite nonnegative rounded governance additionally uses the state and comparison discipline of §11.1.6.
 
 #### 11.1.5 Notation Convention
 
@@ -3398,9 +3379,9 @@ A node violates V-I3 only when it is strictly heavier than **every** uncle:
 - **2-node grandparent (one uncle):** $c > u$.
 - **3-node grandparent (two uncles):** $c > u_1$ AND $c > u_2$.
 
-Nodes at V-depth 0 or 1 have no grandparent and are unconstrained by V-I3. The null-grandparent guard handles this by returning false. This is an important architectural property: the shallowest entries are free to hold any importance, which is why the heaviest entries naturally sit at depth 1.
+Nodes at V-depth 0 or 1 have no grandparent and are unconstrained by V-I3. The null-grandparent guard handles this by returning false. The shallowest entries are free to hold any importance. This does not force the largest entry to depth one: the governed tree $((3,2),(2,2))$ has its unique largest entry at depth two.
 
-Violations are rare and meaningful. Three siblings of comparable importance coexist indefinitely under a 3-node parent — a violation requires beating _both_ uncles. The V-Tree restructures only when a node dramatically outgrows its entire neighbourhood, not on every minor importance fluctuation.
+A violation requires exceeding every uncle, but there is no minimum relative margin or frequency bound. In the governed tree $((1,1),1)$, increasing one inner unit entry by any $\varepsilon>0$ violates its uncle inequality. The predicate is strict; it is not a statistical significance test.
 
 ---
 
@@ -3447,9 +3428,9 @@ function contract(p, isolate) → V-Structural:
 
 **V-I3 analysis.** Contraction changes uncle relationships at two levels. The analysis must be precise about which nodes are genuinely at risk.
 
-_Children of $s$ (the merged pair $a$ and $b$)._ Before contraction, $a$ and $b$ were children of $p$ and each had uncles drawn from $p$'s other children — including `isolate`. After contraction, $a$ and $b$ are children of $s$ whose sole sibling under $s$ is each other; their uncle at the grandparent level is `isolate`. But their _grandchildren-level_ uncle context is different: children of $a$ now have uncle $b$ (instead of some subset of $p$'s children), and vice versa. Since `isolate` was the heaviest child, $a.\text{int} \leq \text{isolate.int}$ and $b.\text{int} \leq \text{isolate.int}$, so $a$ and $b$ themselves cannot be violated against `isolate`. $\checkmark$ However, **children of $a$ and children of $b$** face weakened uncles: before contraction, their max uncle included `isolate`; after, it is the other merged child only. **May create violations.**
+_Children of $s$ (the merged pair $a$ and $b$)._ Before contraction their uncles were siblings of $p$; afterward their sole uncle is `isolate`. Since `isolate` was a maximum child of $p$, both $a$ and $b$ satisfy this new comparison. Their own children lose `isolate` from their uncle set: children of $a$ now face only $b$, and children of $b$ only $a$. These children may become violated and require rechecking.
 
-_The merged node $s$ and the isolated node._ After contraction, $p$ is a 2-node under its own parent. Both `isolate` and $s$ face a new uncle context at $p$'s grandparent level. The isolated node's V-I3 status is **unchanged**: it was a child of $p$ with the same uncle set (siblings of $p$ at the grandparent), and its importance is unchanged. The merged node $s$ is new and has $s.\text{int} = a.\text{int} + b.\text{int}$; this aggregate may exceed uncles that neither $a$ nor $b$ individually exceeded. **$s$ may create a violation; `isolate`'s V-I3 status is unchanged.**
+_The merged node $s$ and the isolated node._ Both now face the same siblings of $p$ that the old children of $p$ faced. The isolated node retains its key and uncle set. The new aggregate $s$ can exceed those uncles although its components did not: contracting $[4,4,4]$ beside an uncle of five creates a node of eight. Thus check $s$ as well as the children whose shields changed.
 
 These side effects are bounded in count and caught by the push functions (§11.11).
 
@@ -3498,9 +3479,9 @@ function standard_promote(c):
 
 ---
 
-### 11.5 Skip Promote (Elevate an Indivisible Node)
+### 11.5 Skip Promote (Elevate a Node Intact)
 
-**Precondition.** $c$ is an entry (0 V-children) or a 3-child structural node. Parent $p$ is a 2-node. Grandparent $g$ is a 2-node.
+**Precondition.** $c$ is any live child of a binary parent $p$, whose parent $g$ is binary. The primitive preserves $c$ intact, whether it has zero, two or three children. Ordinary dispatch uses it for entries or ternary structural targets; escalation may use it for a binary structural target (§11.10).
 
 **Effect.** Destroy $p$. Install $c$ and its sibling as direct children of $g$. $g$ becomes a 3-node. The parent is gone — scorched earth.
 
@@ -3609,7 +3590,7 @@ Under the standard configuration where $\nu = 0$, $p.\text{int} = E$ and the dia
 
 **Why the legacy creates correct structure.** $c.\text{entry}$ becomes uncle to $ne$ — the same relationship catalytic split (§10.2) produces. $ne$ starts at $\nu$, must earn promotion through competition. $c.\text{entry}$ is frozen because both G-children now intercept all observations. The mechanism is identical to catalytic split; only the trigger differs (competitive promotion vs. threshold + depth gate).
 
-**V-I3 preservation.** When P2 holds ($\nu \preceq a$ for all $a$): $ne(\nu)$ is trivially satisfied against any uncle — $\nu$ is the minimum importance, so no uncle can be exceeded. When P2 fails, $ne$ may violate V-I3 — the caller must run `rebalance()`. $s$'s uncle set **improved** — gained $c$ as an uncle. Side effects at children of $u$ are the same class as skip promote, caught by §11.11.
+**V-I3 preservation.** P2 makes the new heir $ne$ minimal; without P2 it too may violate. The old sibling $s$ gains the promoted $c$ as an uncle, but **children of $s$ lose uncle $c$ and gain $ne$**. With zero ground this can remove their entire shield. Children of the old uncle $u$ also see changed uncles. Recheck both groups, the retained parent and all reparented nodes (§§11.9, 11.12). For example, an update changes governed $[[2,(1,1)],2]$ to $[[3,(1,1)],2]$; legacy promotion gives $[3,[(1,1),0],2]$, where each one now exceeds its zero uncle. Skip promotion would instead give $[3,(1,1),2]$.
 
 **Invariant preservation:**
 
@@ -3633,7 +3614,7 @@ Under the standard configuration where $\nu = 0$, $p.\text{int} = E$ and the dia
 | Entry backing a terminal or internal G-node | Skip promote | No missing half can be restored |
 | Structural with three children | Skip promote | Standard promotion would overfill the parent |
 
-> _Note._ Escalation (§11.10) always dispatches to skip promote, even when the heaviest child `h` backs a semi-internal G-node. This breaks the oscillation cycle cleanly without G-Tree side effects. Legacy promotion is deferred — the semi-internal entry can earn it through normal competitive dynamics in a future rebalance.
+> _Note._ Escalation (§11.10) always dispatches to skip promote, even when the heaviest child `h` backs a semi-internal G-node. This breaks the oscillation cycle cleanly without G-Tree side effects. A later ordinary competitive violation may admit legacy promotion; neither traffic nor available budget guarantees one (§12.7).
 
 ---
 
@@ -3641,23 +3622,29 @@ Under the standard configuration where $\nu = 0$, $p.\text{int} = E$ and the dia
 
 A mutation that begins to write arms the guard of §17.4. Any interruption leaves later mutations subject to M-I1: a certification of the full usable-graph requirements must succeed before they proceed, or they refuse. No particular certification provision is selected. In finite nonnegative rounded governance, V-K2 to V-K4 also require a complete candidate queue, coherent caches and exact-key comparisons; a failed drain cannot publish governance. A popped live violated candidate is either satisfied or requeued before its in-flight ownership ends. A structural failure leaves certification unavailable until the graph meets §17.4 again. A heuristic iteration ceiling proves neither completion nor queue coverage.
 
-The `rebalance()` function drains the violation work queue (§11.1), resolving every V-I3 violation that has been detected and enqueued.
+The `rebalance()` function processes the violation work queue (§11.1). Its outcomes distinguish completed drainage, signed diagnostic completion with pending work, and failure. The ceiling is diagnostic only in a supported nonnegative stopping regime; outside it, signed values stop normally and other unsupported nonnegative values refuse.
 
 ```
 function rebalance():
     while not violation_queue.is_empty():
-        c ← violation_queue.pop()
-        if not slot_occupied(c): continue   // destroyed by prior resolution
-        if not is_violated(c): continue     // stale or already resolved
+        c ← violation_queue.peek()
+        if not slot_occupied(c) or not is_violated(c):
+            violation_queue.pop()
+            continue
+        if diagnostic_ceiling_reached and not supported_nonnegative_regime:
+            if signed_regime: return signed_diagnostic // c stays pending
+            return failure                            // no completed drain
+        violation_queue.pop()                         // accept in-flight ownership
+        generation ← current_generation(c)
         result ← resolve(c)
         if result is structural_failure:
             poison_certification()
             return failure                 // no successful drain or retry
-        if slot_occupied(c) and is_violated(c):
+        if same_live_generation(c, generation) and is_violated(c):
             push c                         // required on every normal valid-tree return
 ```
 
-The `slot_occupied` guard handles V-node handles invalidated by destruction during prior resolutions in the same batch. The `is_violated` re-check (§11.2) filters duplicate and stale entries — see §11.1.2 for the duplicate tolerance and pop-order guarantees that make this correct.
+The pre-resolution slot is interpreted as a fresh candidate. Capture its generation before rewriting; after resolution, a residual check belongs to that same live generation. A replacement node is covered by its creation/reparenting producer, not by inheriting the destroyed node's identity. Duplicates may resolve to an already satisfied current occupant and then append no work. This separates slot lookup from lifetime identity; it is not a proof of complete coverage across every producer.
 
 ---
 
@@ -3680,8 +3667,10 @@ function resolve(c):
 
     // ── Phase 2: Promote c ──
 
-    // Re-read p (unchanged by Phase 1) and g (unchanged by Phase 1).
-    // Phase 1 only restructured p's children; p and g are the same nodes.
+    // Contraction can have grouped c under a new binary node.
+    p ← c.val_parent
+    require p ≠ null and |p.children| = 2
+    g ← p.val_parent
 
     if c is structural and |c.children| = 2:
         standard_promote(c)
@@ -3698,43 +3687,36 @@ function resolve(c):
             push_promoted_violations(g)
             if not is_violated(c): return           // contraction resolved it
 
+        // The destination may now be the intermediate node, not the old g.
+        require c.val_parent ≠ null and c.val_parent.val_parent ≠ null
+        require |c.val_parent.children| = 2 and |c.val_parent.val_parent.children| = 2
         if c is entry and is_semi_internal(c.gnode) and not maintenance_active:
-            if μ(after restoration) ≤ H: legacy_promote(c) // §11.6
+            if μ(after restoration) ≤ H:
+                legacy_promote(c)                  // §11.6
+                push_side_effect_violations(p)      // children of old sibling lose c
             else: skip_promote(c)                    // D-I5
         else:
             skip_promote(c)                         // §11.5
 
         // Post-promotion side-effect checks.
         //
-        // The push target is g — the original grandparent, which is
-        // now the node under which the promoted c sits (as a 3-node
-        // child). push_side_effect_violations(g) checks grandchildren
-        // of g, which includes children of the node where the
-        // promotion landed.
+        // Check the original destination and any contraction-created
+        // destination. Legacy also checked the retained parent p above:
+        // its old sibling's children lie one level below this check.
         push_side_effect_violations(g)
         push_promoted_violations(g)
 
-        // When g-contraction introduced an intermediate node
-        // (merged_g), the promotion operated at the merged_g level.
-        // Children of merged_g's non-p child face a weakened uncle
-        // context: their uncle changed from p (with int = c + s) to
-        // the promoted node's dispersed components. These children
-        // sit at depth 3 below g — beyond the reach of
-        // push_side_effect_violations(g), which only covers depth 2.
-        // An additional push on merged_g catches them.
+        // General policies can place the destination under merged_g.
+        // Keep its changed grandchildren in coverage as well.
         if merged_g ≠ null:
             push_side_effect_violations(merged_g)
 ```
 
-**Phase 1** normalises the parent to a 2-node — a precondition for all promotion variants. The contraction may resolve the original violation by aggregating siblings into a heavier uncle; the dispatcher re-checks before proceeding to Phase 2.
+**Phase 1** leaves the target under a binary parent: either the contracted node if the target was isolated, or the new merged node otherwise. Re-read the links after contraction. The target's own uncle relation may already be satisfied; re-check before Phase 2. A missing required link is structural failure, not successful repair.
 
 **Phase 2** selects the promotion type via the decision table (§11.7). Standard promote disperses a 2-child structural aggregate. Skip and legacy promote both dissolve the uncle relationship by lifting $c$ to the grandparent level; legacy promote additionally bequeaths the vacated seat to a new entry.
 
-**The g-contraction coverage issue.** When `g` is a 3-node, Phase 2 contracts it before promoting. Contraction creates an intermediate structural node (`merged_g`) between `g` and `p`. The subsequent promotion (skip or legacy) operates at the `merged_g` level: skip promote reads `p.val_parent` (which may now be `merged_g`), and the promotion restructures `merged_g` into a 3-node. After promotion, the children of `merged_g`'s non-`p` child — call it `u_merged` — face a changed uncle context: before promotion, children of `u_merged` had uncle `p` ($p.\text{int} = c.\text{int} + s.\text{int}$); after promotion, their uncle set contains `c` and `s` individually, with $\max(c, s) \leq c + s$ (under non-negative importance). The shield weakened.
-
-These nodes sit at depth 3 below `g`. The standard push — `push_side_effect_violations(g)` — checks depth 2 only (grandchildren of `g`). The additional `push_side_effect_violations(merged_g)` catches depth 3 by checking grandchildren of `merged_g`, which are the children of `u_merged` and siblings.
-
-Without this additional push, violations at this level persist undetected until the next observation triggers a fresh ancestor walk in the affected neighbourhood — violating the stated guarantee that `rebalance()` restores V-I3 everywhere.
+**Destination and side-effect coverage.** Re-read the destination after contraction. Under nonnegative additive keys, a still-violated $c$ has $p\geq c>u$ for every old uncle $u$, so $p$ is the unique heaviest child of $g$ and is isolated; promotion still lands at $g$. Without that superadditive comparison, an intermediate destination is possible, and its changed grandchildren remain candidates. Independently of this case distinction, legacy promotion retains $p$ with a new heir: the extra check at $p$ reaches the old sibling's children, which the check at $g$ cannot reach. The full dependency catalogue (§11.12), rather than a fixed depth from the old $g$ alone, controls coverage.
 
 ---
 
@@ -3808,13 +3790,13 @@ function escalate_after_promote(p):
 
 The merged-node recheck is essential: after contraction, an indirect trigger is handled by testing the merged aggregate against its own uncles; after grandparent contraction, either it or the isolated child may require the skip. The exact nonnegative termination proof (§11.13) accounts for contraction-only returns, neutral standard promotions and these escalation rechecks; advancing one node alone is not a bound on all future repairs.
 
-> _Note._ Escalation always dispatches to skip promote, even when `h` backs a semi-internal G-node. Legacy promotion is deliberately suppressed in the escalation path: the cycle-breaking logic must be simple and side-effect-free with respect to the G-Tree. The semi-internal entry can earn legacy promotion through normal competitive dynamics in a future observation's rebalance.
+> _Note._ Escalation always dispatches to skip promote, even when `h` backs a semi-internal G-node. Legacy promotion is deliberately suppressed in the escalation path: the cycle-breaking logic must be simple and side-effect-free with respect to the G-Tree. A future ordinary violation may admit legacy promotion; its eventual occurrence is not guaranteed (§12.7).
 
 ---
 
 ### 11.11 Side-Effect Violations
 
-Restructuring changes uncle relationships at multiple levels. The push functions enumerate all potentially affected nodes and add violators to the work queue. They arise in three contexts: rebalancing operations, observation propagation, and leaf removal.
+Restructuring changes uncle relationships at multiple levels. The following helpers serve the catalogue of §11.12; a helper alone is not the whole producer. Each primitive also checks newly created and reparented nodes and, when its keys or evidence change, the refolded path and its off-path nephews. The complete primitive schedules these candidates before another topology decision.
 
 #### 11.11.1 Rebalancing-Triggered Side Effects
 
@@ -3826,18 +3808,18 @@ Three push functions cover violations created by contraction and promotion.
 function push_side_effect_violations(node):
     for each child c of node:
         if c is structural:
-            for each grandchild gc of c:
-                if is_violated(gc): push gc
+            for each child gc of c:
+                if may_need_repair(gc): push gc
 ```
 
-After contraction at $p$ creating merged node $s$: call on both $p$ and $s$. Grandchildren of $s$ — children of the merged pair — had their uncle reduced from isolate's importance to the other merged child's. After skip/legacy promote at $g$: call on $g$, and on the intermediate node if g-contraction occurred (§11.9).
+After contraction at $p$ creating merged node $s$: call on both $p$ and $s$. Grandchildren of $s$ — children of the merged pair — had their uncle reduced from isolate's importance to the other merged child's. After skip/legacy promote at $g$: call on $g$, and on the intermediate node if g-contraction occurred (§11.9). After legacy promotion also call on the retained parent $p$ to check children of the old sibling.
 
 **Child-level** (`push_promoted_violations`). After any operation that changes a node's children, the children themselves move into a new uncle context at the grandparent level. Distinct from the grandchild check — this looks one level down, not two.
 
 ```
 function push_promoted_violations(node):
     for each child c of node:
-        if is_violated(c): push c
+        if may_need_repair(c): push c
 ```
 
 **Contraction excluding target** (`push_contraction_child_violations`). During `resolve(c)`, Phase 1 contracts parent $p$. All of $p$'s children enter a new uncle context, but $c$ itself is about to be handled by Phase 2 — re-enqueuing it would cause duplicate processing. This variant skips $c$.
@@ -3845,29 +3827,31 @@ function push_promoted_violations(node):
 ```
 function push_contraction_child_violations(p, skip):
     for each child c of p:
-        if c ≠ skip and is_violated(c): push c
+        if c ≠ skip and may_need_repair(c): push c
 ```
 
 #### 11.11.2 Observation-Triggered Side Effects
 
-The selected dependency walk checks the changed entry-to-root path and the children of each path node's off-path siblings with `may_need_repair`, in either direction and every value regime. It runs after propagation from coherent child caches. The path-only historical sketch below does not cover changed-uncle dependencies (§11.12).
-
-`propagate_v_sums` (Step 3b of §8.3.3) increases the importance of every structural ancestor of the observed entry. Each increased ancestor might now exceed its own uncle at the grandparent level. Step 3c of §8.3.3 checks for this by walking from the entry to the V-root:
+After propagation, check both the changed entry-to-root path and its off-path nephews, regardless of update direction:
 
 ```
-check_id ← entry
-while check_id ≠ null:
-    if is_violated(check_id): push check_id
-    check_id ← check_id.val_parent
+function push_refolded_path_violations(start):
+    a ← start
+    while a ≠ null:
+        if may_need_repair(a): push a
+        p ← a.val_parent
+        if p ≠ null:
+            for each sibling s of a under p:
+                for each child c of s:
+                    if may_need_repair(c): push c
+        a ← p
 ```
 
-This catches violations that an entry-only check would miss: a structural node at depth 4 might exceed its uncle at depth 3, even though the entry at depth 8 is not itself violated.
-
-Cost: $O(h_V)$, matching `propagate_v_sums` itself.
+Every changed self key lies on the path; every candidate using a path key as an uncle is an enumerated nephew. All other value-only predicates are unchanged. This costs $O(h_V)$ candidate visits, apart from the numerical cost of each policy comparison. In $[[2,1],2]$, lowering the right entry from two to one leaves the off-path entry two violated; a path-only walk would miss it.
 
 #### 11.11.3 Leaf-Removal-Triggered Side Effects
 
-Removing a V-entry (§9.2) creates violations through four mechanisms. All arise because `propagate_v_sums_from` decreases ancestor importances, weakening uncle shields.
+Removing a V-entry (§9.2) changes path keys and uncle identities. Exact nonnegative withdrawal can weaken shields; signed withdrawal can instead raise a path key. Use `push_refolded_path_violations` on the removal change-point path as well as the receiving path. The four helpers below describe the additional or overlapping neighborhood checks.
 
 **Ancestor walk** (`push_leaf_removal_violations`). At each ancestor level, the decreased node may be a weaker uncle to its siblings' children. Walk from the structural change point to the root:
 
@@ -3879,18 +3863,18 @@ function push_leaf_removal_violations(start):
         if p = null: break
         for each sibling s of a under p:
             for each child c of s:
-                if is_violated(c): push c
+                if may_need_repair(c): push c
         a ← p
 ```
 
-At each level, only siblings' children are checked — not the decreased ancestor's own children — because only siblings of the decreased ancestor see a weakened uncle. Per-level cost: at most $2 \times 3 = 6$ checks. Total: $O(h_V)$.
+This helper checks only off-path nephews. It is the removal-path portion of `push_refolded_path_violations`, which also checks each path node itself; the full producer uses both. Each level contributes at most six nephews and one path candidate. Changed child lists additionally require the collapse and 3→2 checks below.
 
 **Collapse: promoted node's children** (`push_collapse_violations`). When a 2-node collapses, the surviving sibling (`sole`) is re-parented to the grandparent. Children of `sole` now see entirely different uncles — the grandparent's other children, rather than the removed entry.
 
 ```
 function push_collapse_violations(sole):
     for each child c of sole:
-        if is_violated(c): push c
+        if may_need_repair(c): push c
 ```
 
 **3→2 transition: remaining siblings' children** (`push_remaining_sibling_violations`). When an entry is removed from a 3-node parent (making it a 2-node), the remaining siblings' children lose the removed entry as a potential uncle. If the removed entry was the heaviest uncle, `max_uncle` decreases.
@@ -3899,18 +3883,18 @@ function push_collapse_violations(sole):
 function push_remaining_sibling_violations(parent, removed_id):
     for each child s of parent where s ≠ removed_id:
         for each child c of s:
-            if is_violated(c): push c
+            if may_need_repair(c): push c
 ```
 
-> _Note._ At the §12.5 Step 8 candidate-enumeration site, structural removal in Step 7 has already removed the evicted entry from `v_parent.children`, making the `removed_id` exclusion vacuous. That site can use an inline loop with the stronger precondition that the removed entry is already absent from the children list. The general-purpose definition with the explicit exclusion parameter is retained for other call sites.
+> _Note._ At the §12.5 Step 8 candidate-enumeration site, structural removal in Step 3 has already removed the evicted entry from `v_parent.children`, making the `removed_id` exclusion vacuous. That site can use an inline loop with the stronger precondition that the removed entry is already absent from the children list. The general-purpose definition with the explicit exclusion parameter is retained for other call sites.
 
-**Collapse: cousins' children** (`push_cousin_violations`). When a 2-node collapses, the grandparent's other children ("cousins") see `sole` replace the collapsed parent as uncle. Since $\text{sole.int} < \text{parent.int}$ (the removed entry's importance is gone), the shield weakened.
+**Collapse: cousins' children** (`push_cousin_violations`). When a 2-node collapses, the grandparent's other children ("cousins") see `sole` replace the collapsed parent as uncle. For nonnegative exact importance, $\text{sole.int} \leq \text{parent.int}$; removing zero need not weaken the scalar shield. The uncle identity changes regardless of sign or scalar equality.
 
 ```
 function push_cousin_violations(sole, grandparent):
     for each child cousin of grandparent where cousin ≠ sole:
         for each child c of cousin:
-            if is_violated(c): push c
+            if may_need_repair(c): push c
 ```
 
 #### 11.11.4 Cost Summary
@@ -3923,44 +3907,48 @@ function push_cousin_violations(sole, grandparent):
 
 The $O(h_V)$ costs match `propagate_v_sums` — the violation checks piggyback on propagation already being performed.
 
-The $O(1)$ bound for rebalancing-triggered side effects counts as follows. After contraction at $p$ creating merged node $s$: `push_side_effect_violations` on $p$ checks at most $2 \times 3 = 6$ grandchildren; on $s$ checks at most $2 \times 3 = 6$ grandchildren. `push_contraction_child_violations(p, skip)` checks at most 1 child. `push_promoted_violations` checks at most 3 children. Each call to `is_violated` is $O(1)$. Total: bounded constant per restructuring event.
+The $O(1)$ bound for rebalancing-triggered side effects counts as follows. After contraction at $p$ creating merged node $s$: `push_side_effect_violations` on $p$ checks at most $2 \times 3 = 6$ grandchildren; on $s$ checks at most $2 \times 3 = 6$ grandchildren. `push_contraction_child_violations(p, skip)` checks at most two children: when the target is merged it is no longer a direct child of $p$. `push_promoted_violations` checks at most 3 children. This is a bounded count of candidate visits per local restructuring. The policy's comparison cost, refolded-path work and subsequent repair are additional; an exact-key fallback need not cost $O(1)$.
 
 ---
 
 ### 11.12 Violation Sources
 
-Source 11 names changed-uncle dependencies across the numbered producers. The selected primitive catalogue reduces the general old/new adjacency envelope: new and reparented nodes, changed child groups, changed or refolded keys and evidence, and their off-path nephews are examined before the next coherent comparison. Evidence-only refolds are handled separately under the numerical consistency policy (§2.9.1). The historical table below describes the earlier dedicated push sites; its path-only and direction claims do not replace the selected catalogue.
+**Controlling catalogue.** In every regime a predicate reads a candidate key, its parent/grandparent relation and its uncle keys and identities. Enumerate new and reparented nodes, changed keys and their old/new nephews, and nodes one and two child edges below each changed child-list owner. Retain the old adjacency until enumeration is complete. Refolded evidence may require a fresh comparison even when scalar bits agree. The table names these obligations by producer; no path-only or increase-only exception overrides them.
 
-The **root cause** of all violations is observation: an importance increase propagating upward through the V-Tree. But the _sites_ where violations manifest are varied, because `propagate_v_sums` increases every structural ancestor, and structural changes redistribute uncle relationships.
+**Coverage sketch.** Outside this envelope both the candidate key and every input of its uncle predicate are unchanged. Thus a previously satisfied predicate cannot become violated there. This is a dependency proof, conditional on coherent keys and complete enumeration, not a proof of termination. Preserve pending work; uncertainty is not satisfaction, and every live residual target remains pending (§11.8).
 
 | #   | Source                                                        | Mechanism                                                                  | Detection                                                                                                                     |
 | --- | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 1   | The observed entry                                            | Entry importance grew past max uncle                                       | Step 3 of §8.2 (ancestor walk)                                                                                                |
-| 2   | Structural ancestors of the entry                             | `propagate_v_sums` increased ancestor past its uncle                       | Step 3 of §8.2 (ancestor walk)                                                                                                |
+| 1   | The observed entry                                            | Entry key changed relative to max uncle                                       | Path and off-path nephews (§11.11.2)                                                                                                |
+| 2   | Structural ancestors of the entry                             | Refolded ancestor key or evidence changed                       | Path and off-path nephews (§11.11.2)                                                                                                |
 | 3   | Contraction side effects (merged-node grandchildren)          | Merged-node grandchildren face weaker uncle                                | `push_side_effect_violations` on merged node (§11.11.1)                                                                       |
 | 4   | Promotion side effects (restructured node's grandchildren)    | Children of restructured node face new uncle context                       | `push_side_effect_violations` and `push_promoted_violations` (§11.11.1)                                                       |
 | 5   | Split preprocessing (§10.1)                                   | Contraction during split creates effects of sources 3–4                    | Same as sources 3–4                                                                                                           |
-| 5b  | Post-split violations (§10.1, catalytic and bootstrap splits) | New entries or structural node $s$ may exceed uncles when P2 or P3 fails   | `push_side_effect_violations` and `push_promoted_violations` at $p$; conditional ancestor walk when $\nu \oplus \nu \neq \nu$ |
-| 6   | V-Tree leaf removal (ancestor walk)                           | Decreased ancestors are weaker uncles at every level                       | `push_leaf_removal_violations` (§11.11.3)                                                                                     |
+| 5b  | Post-split violations (§10.1, catalytic and bootstrap splits) | New nodes or changed ancestor keys may violate   | New nodes, changed child groups, refolded path and nephews (§10.1) |
+| 6   | V-Tree leaf removal (ancestor walk)                           | Changed path keys alter self and nephew predicates                       | `push_refolded_path_violations` plus topology checks (§11.11.3)                                                                                     |
 | 7   | 2-node collapse: sole's children                              | Children of surviving sibling face entirely new uncles                     | `push_collapse_violations` (§11.11.3)                                                                                         |
 | 8   | 3→2 transition: remaining siblings' children                  | Remaining children lose removed entry as uncle                             | `push_remaining_sibling_violations` (§11.11.3)                                                                                |
 | 9   | 2-node collapse: cousins' children                            | Cousins' children see weaker replacement uncle                             | `push_cousin_violations` (§11.11.3)                                                                                           |
 | 10  | g-contraction + promotion: intermediate-level grandchildren   | Promotion disperses uncle aggregate below the intermediate structural node | `push_side_effect_violations(merged_g)` in §11.9 and §11.10                                                                   |
 | 11  | Changed-uncle dependencies                                    | A changed uncle key, identity or context can expose a surviving candidate | Primitive-specific child groups, reparented nodes and changed-key nephews                                                      |
 
-Catalytic splits (§10.4) create **no violations** when P2 + P3 hold ($\nu \preceq a$ for all $a$ and $\nu \oplus \nu = \nu$) — adding a minimum-importance newcomer cannot weaken any node's shield. Under non-standard configurations, the post-split checks in §10.1 catch and enqueue any violations for Step 6's `rebalance()`.
+For exact nonnegative additive keys, the zero append in a catalytic split creates no new violation (§10.4). Preprocessing and earlier observations can already have pending work. For other carriers, unchanged ground aggregation alone does not establish unchanged ancestor keys; the complete catalogue applies.
 
 ---
 
 ### 11.13 Termination
 
-For a finite valid V-tree with exact nonnegative importance, current subtree sums and child caches, and the complete repair dispatch of this section, repair has a finite stopping argument. Expand each ternary V-node into a binary node isolating its heaviest child and a binary node joining the other two. The exact weighted path length $F$ of this expansion has finitely many attainable values while entry weights are fixed. Contraction preserves $F$; standard promotion does not raise it; skip promotion after a strict recheck lowers it. At most the initial number $S$ of semi-internal G-nodes can be consumed by legacy promotion. An infinite neutral interval is impossible: choose its shallowest child list changed infinitely often; a neutral promotion followed by contraction at that list would force either a change above it or a strict-decrease skip. Hence a complete finite queue drains and establishes V-I3. The ordinary weighted leaf-depth sum is not a descent potential: resolving weights $8,7,6$ under a sibling of weight $5$ can raise it from $47$ to $60$.
+**Conditional model.** Fix finite ordered G/V trees, exact nonnegative additive entry keys, coherent folds/caches and finitely many external mutations. During a drain, only legacy restoration creates entries, each with key zero and consuming one initially missing G half. Assume each resolver call is a finite legal composition of the displayed primitives; every topology-dependent test is repeated on current links; standard promotion immediately performs the displayed direct/indirect escalation checks. Those rechecks give every skip a strictly heavier promoted or merged side than its current uncle. Ties follow current child order. These are hypotheses of the theorem, not consequences of P0.
+
+**OPEN-REPAIR-REFINEMENT.** Prove that every branch of the full dispatcher, helpers and admission/failure paths refines this ordered rewrite model, including intermediate links after contraction. Prove complete finite producer coverage and current-slot/generation semantics for the concrete queue. The local rewrite identities and dependency catalogue establish parts of these obligations; they are not a complete implementation-refinement proof. A failed precondition or unfinished repair cannot establish a completed drain's governance postcondition; signed diagnostic completion remains a distinct normal outcome.
+
+For a finite valid V-tree with exact nonnegative importance, current subtree sums and child caches, and the complete repair dispatch of this section, repair has a finite stopping argument. Expand each ternary V-node into a binary node isolating its heaviest child and a binary node joining the other two. The exact weighted path length $F$ of this expansion has finitely many attainable values while entry weights are fixed. Contraction preserves $F$; standard promotion does not raise it; skip promotion after a strict recheck lowers it. At most the initial number $S$ of semi-internal G-nodes can be consumed by legacy promotion. An infinite neutral interval is impossible: choose its shallowest child list changed infinitely often; a neutral promotion followed by contraction at that list would force either a change above it or a strict-decrease skip. Hence a complete queue drains and establishes V-I3, provided each primitive appends only finitely many candidates, each productive return adds at most one residual target, and satisfied/empty pops append none. The ordinary weighted leaf-depth sum is not a descent potential: resolving weights $8,7,6$ under a sibling of weight $5$ can raise it from $47$ to $60$.
 
 For finite nonnegative rounded values, V-K1 and V-KO make every topology decision agree with an exact shadow tree over fixed represented leaves. V-K2 to V-K4 provide current caches, producer coverage and queue ownership. After finitely many external mutations, a drain follows the same finite repair argument and establishes V-I3-K. Refolding rounded scalars without exact-key decisions does not provide this correspondence. A nonminimum newcomer, signed or nonfinite values, and other regimes outside the premises have no stopping theorem here; a heuristic iteration ceiling proves neither completion nor governance.
 
-For $k$ regroupings at heights $h_i$, refold and complete local rechecks add $O(\sum_i h_i)$ arithmetic, cache and candidate work. The initial queue adds its candidate pops; each primitive adds bounded local candidate work. With $h$ the maximum height and $Q$ initial candidates, this gives $O(Q+kh)$ apart from exact-key fallbacks. A fallback over $L$ leaves costs $O(L+B)$ word operations, with $B$ key words (§6.2.1). Repeated fallback and establishment scans may dominate. This is a finite cost account, not a universal height-only latency bound.
+For $k$ regroupings at heights $h_i$, refold and complete local rechecks add $O(\sum_i h_i)$ arithmetic, cache and candidate work. The initial queue adds its candidate pops; each primitive adds local candidates and any charged ancestor-walk candidates. This count assumes bounded producer enumeration and no uncharged self-replenishment. With $h$ the maximum height and $Q$ initial candidates, this gives $O(Q+kh)$ apart from exact-key fallbacks. A fallback over $L$ leaves costs $O(L+B)$ word operations, with $B$ key words (§6.2.1). Repeated fallback and establishment scans may dominate. This is a finite cost account, not a universal height-only latency bound.
 
-**Queue exhaustion (Q-I1).** A successful complete drain under the relevant premises empties the queue and establishes governance; a failed drain or abandoned candidate does neither.
+**Queue exhaustion (Q-I1).** A complete drain under the relevant premises empties the queue and establishes governance. A signed diagnostic stop is a normal return retaining pending work, not queue exhaustion; a failed drain or abandoned candidate establishes neither.
 
 ## Chapter 12. Contour Simplification
 
