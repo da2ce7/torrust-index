@@ -797,8 +797,9 @@ fn assessed_sum<V: Accumulator>(values: impl Iterator<Item = V> + Clone, limit: 
             }
         }
         let Some(next) = prefix.checked_add(value) else {
-            // A refused addition or an unseen later operand is not a disproof
-            // under the declared rule. This image is indeterminate, never valid.
+            // A refused assessed sum or an unseen later operand is not a
+            // disproof. The required both-visible parent fold is checked
+            // separately as geometry; this diagnostic is never valid.
             return ConsistencyOutcome::Indeterminate("checked fold unavailable".to_string());
         };
         prefix = next;
@@ -976,10 +977,11 @@ impl<C: Coordinate, V: Accumulator> Pewei<C, V> {
 
     /// Assess the complete stored image's geometry and numerical relations.
     ///
-    /// Invalid geometry, a refused required subtraction, and a disproved
-    /// numerical relation return [`ImageValidation::Invalid`]. An unavailable
-    /// diagnostic fold yields [`ImageValidation::Indeterminate`] unless another
-    /// check disproves the relation. Declared exact nonnegative carriers check
+    /// Invalid geometry, a refused required subtraction or both-visible exact
+    /// parent fold, and a disproved numerical relation return
+    /// [`ImageValidation::Invalid`]. An unavailable diagnostic fold instead
+    /// yields [`ImageValidation::Indeterminate`] unless another check disproves
+    /// the relation. Declared exact nonnegative carriers check
     /// represented prefixes before an overflowing fold can hide an excess;
     /// partial images also check visible frontier bounds. Exact-addition
     /// carriers check local transition relations; complete exact images also

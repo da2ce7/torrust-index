@@ -24,6 +24,7 @@
 //! | Empty declaration | [`complete_empty_image_needs_zero_total`] | exact zero is valid, rounded zero is uncertain, and nonzero is invalid |
 //! | Root copy identity | [`root_copy_identity_distinguishes_signed_zero`] | signed zero must match the root record bitwise |
 //! | Sparse diagnostic fold | [`unrepresentable_visible_fold_is_indeterminate`] | an unavailable layer-order fold is uncertainty, not a mismatch |
+//! | Both-child refusal | [`unrepresented_both_child_addition_refuses_geometry`] | an unavailable required local fold invalidates geometry |
 //! | Signed diagnostic fold | [`bounded_signed_visible_fold_is_indeterminate`] | cancelling children can have an unrepresentable layer intermediate |
 //! | Empty signed image | [`empty_signed_image_has_no_local_success`] | no C17 success is claimed when no local relation ran |
 
@@ -88,6 +89,84 @@ fn unrepresentable_visible_fold_is_indeterminate() {
             .iter()
             .any(|finding| finding.site == "C16" && matches!(finding.outcome, crate::ConsistencyOutcome::Indeterminate(_)))
     );
+}
+
+impl crate::Proratable for super::traits::SparseExact {
+    fn prorate(self, portion: u64, total: u64) -> Self {
+        Self(<u8 as crate::Proratable>::prorate(self.0, portion, total))
+    }
+
+    fn scale_by(self, ratio: f64) -> Self {
+        Self(<u8 as crate::Proratable>::scale_by(self.0, ratio))
+    }
+}
+
+#[test]
+fn unrepresented_both_child_addition_refuses_geometry() {
+    use super::traits::SparseExact as S;
+
+    let image = Pewei::<u64, S> {
+        domain_start: 0,
+        domain_end: Endpoint::Value(2),
+        domain_bits: 1,
+        geometry_version: 2,
+        root_total: S(7),
+        v_depth_limit: None,
+        layers: vec![
+            Layer {
+                transitions: vec![Transition {
+                    start: 0,
+                    end: Endpoint::Value(2),
+                    baseline: S(3),
+                    total: S(7),
+                    children_total: S(3),
+                    depth: 0,
+                    v_depth: 0,
+                }],
+                terminals: vec![],
+            },
+            Layer {
+                transitions: vec![],
+                terminals: vec![
+                    Terminal {
+                        start: 0,
+                        end: Endpoint::Value(1),
+                        intensity: S(1),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                    Terminal {
+                        start: 1,
+                        end: Endpoint::Value(2),
+                        intensity: S(2),
+                        depth: 1,
+                        v_depth: 1,
+                    },
+                ],
+            },
+        ],
+    };
+    assert!(
+        matches!(image.assess_validity(), crate::ImageValidation::Invalid(_)),
+        "required local fold must refuse as invalid geometry"
+    );
+    for acceptance in [
+        crate::ValidationAcceptance::RequireValid,
+        crate::ValidationAcceptance::AcceptValidOrIndeterminate,
+    ] {
+        assert!(matches!(
+            image.try_reconstruct(0, acceptance),
+            Err(crate::pewei::ReconstructionError::InvalidGeometry(_))
+        ));
+    }
+    #[cfg(feature = "serde")]
+    {
+        let encoded = serde_json::to_string(&image).expect("test image serializes");
+        assert!(
+            serde_json::from_str::<Pewei<u64, S>>(&encoded).is_err(),
+            "loading refuses invalid geometry"
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd)]
