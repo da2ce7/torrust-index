@@ -6,7 +6,7 @@
 //! | Test | Focus |
 //! | --- | --- |
 //! | `odd_background_conserves_at_every_truncation` | exact conservation across expanded and truncated images |
-//! | `rounded_rootless_cutoff_uses_bound_root` | strict bound assessment and conservation before the root record |
+//! | `rounded_graph_bound_certifies_rootless_and_complete` | strict bound assessment before the root record and for a complete image |
 
 mod support;
 
@@ -42,12 +42,21 @@ fn odd_background_conserves_at_every_truncation() {
 }
 
 #[test]
-fn rounded_rootless_cutoff_uses_bound_root() {
+fn rounded_graph_bound_certifies_rootless_and_complete() {
     let mut graph = support::checked_owner::<u8, f64, 2>(1.0, 3, None);
     for (coordinate, weight) in [(0u8, 5.0), (0, 3.0), (2, 3.0)] {
         graph.observe(coordinate, weight).expect("observation succeeds");
     }
     let graph = support::ready(&graph);
+    let full = graph.extract();
+    assert!(matches!(
+        full.assess_validity(),
+        torrust_mudlark::ImageValidation::Indeterminate(_)
+    ));
+    let complete = graph
+        .try_reconstruct(usize::MAX, torrust_mudlark::ValidationAcceptance::RequireValid)
+        .expect("the extracted root pair certifies complete rounded conservation");
+    assert_eq!(complete.iter().map(|span| span.intensity).sum::<f64>(), full.root_total);
     let image = graph.extract_to(0);
     assert!(image.layers.is_empty(), "fixture must hide the root record");
     assert_eq!(image.root_total, 11.0);
